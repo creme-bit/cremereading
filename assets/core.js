@@ -524,3 +524,33 @@ async function movePdfsToFolder(onStep){
   for(const k of ks){onStep&&onStep(n+1,ks.length);const b=await idb.get(k);if(b){await fsx.write(fsx.fileName(k),b);await idb.del(k);n++;}}
   return n;
 }
+
+/* ================= AI 补充书目与自动整理专题 ================= */
+function shelfDigest(max=60){return Object.keys(SHELF).filter(k=>P[k]).slice(0,max).map(k=>`- id=${k}｜${P[k].title}（${(P[k].authors||"").split(",")[0]}，${yr(P[k])}）｜${(P[k].tags||[]).join("/")}｜${STLABEL[SHELF[k].st]}`).join("\n");}
+async function aiExpand(hint){
+  const prof=SET.profile?.res;
+  const sys=`你是${fieldName()}方向的读书导师。根据读者现有书架和兴趣，找出最值得补充的 3-5 个子方向（优先填补缺口、承上启下，避免与已有内容重复），并给出英文学术检索词。只输出 JSON：
+{"subfields":[{"name":"子方向中文名，不超过10字","query":"英文检索关键词 3-6 个词","why":"为什么现在补这个，不超过40字"}]}`;
+  const user=`【研究方向】${fieldName()}${prof?.summary?"\n【兴趣】"+prof.summary:""}${hint?"\n【这次想补充】"+hint:""}\n【现有书架】\n${shelfDigest()||"（空）"}`;
+  const j=await aiJSON([{role:"system",content:sys},{role:"user",content:user}]);
+  return (j.subfields||[]).slice(0,5).map(x=>({name:String(x.name||"").slice(0,16),query:String(x.query||"").slice(0,80),why:String(x.why||"").slice(0,80),on:true})).filter(x=>x.name&&x.query);
+}
+async function aiOrganize(){
+  const sys=`你是文献整理助手。把读者书架上的论文分成 3-7 个主题专题，专题名要具体（如“逆向选择与信号”而不是“经济学”），每篇论文只放进最合适的一个专题。只输出 JSON：
+{"collections":[{"name":"专题名，不超过10字","why":"一句话说明这组的共同点","ids":["论文 id"]}]}
+必须使用书架中给出的 id，不要编造。`;
+  const j=await aiJSON([{role:"system",content:sys},{role:"user",content:"【书架】\n"+shelfDigest(150)}]);
+  const seen=new Set();
+  return (j.collections||[]).map(c=>({name:String(c.name||"").slice(0,16),why:String(c.why||"").slice(0,80),ids:(c.ids||[]).filter(id=>SHELF[id]&&P[id]&&!seen.has(id)&&seen.add(id))})).filter(c=>c.name&&c.ids.length);
+}
+function ruleOrganize(){
+  const g={};Object.keys(SHELF).filter(k=>P[k]).forEach(k=>{const t=(P[k].tags||[])[0]||"其他";(g[t]=g[t]||[]).push(k);});
+  return Object.entries(g).sort((a,b)=>b[1].length-a[1].length).map(([name,ids])=>({name,why:"按论文的第一个学科标签分组",ids}));
+}
+function applyOrganize(groups,mode){
+  if(mode==="replace"){Object.values(SHELF).forEach(s=>s.cols=[]);COLS=[];}
+  groups.forEach(g=>{let c=COLS.find(x=>x.name===g.name);if(!c){c={id:"c"+Date.now().toString(36)+Math.random().toString(36).slice(2,6),name:g.name};COLS.push(c);}
+    g.ids.forEach(id=>{const s=SHELF[id];if(s&&!(s.cols||[]).includes(c.id))s.cols=[...(s.cols||[]),c.id];});});
+  store.set("cols",COLS);saveShelf();
+}
+function removeFromShelf(id){const keep=SHELF[id];delete SHELF[id];saveShelf();PR=null;SET.tabs=(SET.tabs||[]).filter(k=>k!==id);saveSet();return keep;}

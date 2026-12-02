@@ -179,7 +179,7 @@ function book(id,i){
   return `<a class="book st-${s.st}" href="#/read/${esc(id)}" style="--w:${w}%;--sc:${col};--pg:${s.pg};--off:${off}px" title="${esc(p.title)}">
     <span class="bk-t">${esc(p.title)}</span>
     <span class="bk-m"><span>${esc((p.authors||"").split(",")[0].split(" ").pop())} · ${yr(p)}</span><span class="bk-st">${STLABEL[s.st]}${s.st==="reading"?` ${s.pg}%`:""}</span>${sc?`<span class="bk-s num" title="AI 评分">${sc.overall.toFixed(1)}</span>`:""}</span>
-    <span class="bk-pg"></span></a>`;
+    <span class="bk-pg"></span><button class="iconbtn bk-x" data-rm="${esc(id)}" title="移出书架" aria-label="把《${esc(shortTitle(p))}》移出书架">${icon("x")}</button></a>`;
 }
 function viewShelf(){
   const all=Object.keys(SHELF).filter(id=>P[id]);
@@ -190,7 +190,7 @@ function viewShelf(){
   const groups=colFilter==="all"?[...COLS.map(c=>({name:c.name,ids:ids.filter(id=>(SHELF[id].cols||[]).includes(c.id))})),{name:"未归入专题",ids:ids.filter(id=>!(SHELF[id].cols||[]).length)}].filter(g=>g.ids.length):[{name:(COLS.find(c=>c.id===colFilter)||{}).name,ids}];
   $("#view").innerHTML=`
   <div class="toolbar"><div><h1 class="h1">书架</h1><p class="sub">每个专题是一摞书。书越长越重要（有 AI 评分时按评分，否则按引用网络核心度），书脊颜色表示学科，底部细线表示阅读进度。</p></div>
-    <div class="tb-acts"><button class="btn" id="add-open">${icon("plus")}添加文献</button>${unscored?`<button class="btn" id="batch">${icon("gauge")}AI 评分（${unscored} 篇未评）</button>`:""}
+    <div class="tb-acts"><button class="btn" id="add-open">${icon("plus")}添加文献</button><button class="btn" data-expand>${icon("compass")}AI 补充书目</button>${all.length?`<button class="btn" id="organize">${icon("shelf")}自动整理专题</button>`:""}${unscored?`<button class="btn" id="batch">${icon("gauge")}AI 评分（${unscored} 篇未评）</button>`:""}
     <div class="seg" id="vseg"><button data-v="spine" aria-pressed="${shelfView==="spine"}">书堆</button><button data-v="table" aria-pressed="${shelfView==="table"}">表格</button></div></div></div>
   <div class="kpis">
     <div class="stat"><div class="stat-h"><span>收藏</span><b class="num">${all.length}</b><small>篇论文</small></div>
@@ -229,7 +229,7 @@ function viewShelf(){
         <td class="r mono">#${pagerank().rank[id]}</td>
         <td class="r mono">${fmt(p.cites)}</td>
         <td>${s.dl?`<span class="ok-s">已保存</span>`:dlBtn(p,"下载")}</td>
-        <td class="r"><span class="rowact"><a class="btn ghost" href="#/lineage/${esc(id)}" title="查看脉络">${icon("lineage")}</a><button class="btn ghost" data-del="${esc(id)}" title="移出书架">移出</button></span></td></tr>`}).join("")}</tbody></table></div>`}
+        <td class="r"><span class="rowact"><a class="btn ghost" href="#/lineage/${esc(id)}" title="查看脉络">${icon("lineage")}</a><button class="btn ghost" data-rm="${esc(id)}" title="移出书架">移出</button></span></td></tr>`}).join("")}</tbody></table></div>`}
     </div>
   </div>`;
   const v=$("#view");
@@ -245,6 +245,7 @@ function viewShelf(){
   const rf=v.querySelector("[data-rename]");if(rf){const done=()=>{const c=COLS.find(x=>x.id===rf.dataset.rename);const val=rf.querySelector("input").value.trim();if(c&&val)c.name=val;store.set("cols",COLS);editCol=null;viewShelf();};
     rf.onsubmit=e=>{e.preventDefault();done();};rf.querySelector("input").onblur=done;rf.querySelector("input").onkeydown=e=>{if(e.key==="Escape"){editCol=null;viewShelf();}};}
   $("#newcol").onsubmit=e=>{e.preventDefault();const val=$("#newcol-in").value.trim();if(!val)return;const c={id:"c"+Date.now().toString(36),name:val};COLS.push(c);store.set("cols",COLS);colFilter=c.id;viewShelf();};
+  if($("#organize"))$("#organize").onclick=organizeDialog;
   $("#add-open").onclick=()=>{const b=$("#addbox");b.hidden=!b.hidden;if(!b.hidden)$("#add-in").focus();};
   if($("#batch")) $("#batch").onclick=async e=>{if(!aiReady()){location.hash="#/settings";return;}const b=e.currentTarget;const list=all.filter(id=>!SCORES[id]);b.disabled=true;
     for(let i=0;i<list.length;i++){b.textContent=`评分中 ${i+1}/${list.length}…`;try{await scorePaper(list[i]);}catch(err){toast(err.message);break;}}
@@ -303,6 +304,7 @@ async function viewRead(id){
       <h4 class="mt">本文信息</h4>
       <div class="meta-s"><div class="mono">${esc(callno(p))}</div>${esc(p.venue||"")}<br>引用 <span class="num">${fmt(p.cites)}</span> · 核心度 #${pagerank().rank[id]}<br>上游 ${(p.refs||[]).filter(x=>P[x]).length} · 下游 ${citers(id).length}</div>
       <h4 class="mt">其他来源</h4>${outLinks(p)}
+      <p class="mt"><button class="linkbtn danger" data-rm="${esc(id)}">移出书架</button></p>
       </div>
     </nav>
     <div class="r-stage" id="stage">
@@ -528,6 +530,72 @@ document.addEventListener("click",async e=>{
   if(curPaper===id&&$("#pdfslot")&&location.hash.startsWith("#/read/"))renderPdf(got.blob,id);
 });
 
+
+/* ================= 对话框 ================= */
+function openModal(html){const m=$("#modal"),c=$("#modalc");c.innerHTML=html;m.hidden=false;document.body.classList.add("modal-open");
+  setTimeout(()=>{const f=c.querySelector("input,textarea,button.primary,button");f&&f.focus();},30);}
+function closeModal(){$("#modal").hidden=true;document.body.classList.remove("modal-open");}
+$("#modal").addEventListener("mousedown",e=>{if(e.target.id==="modal")closeModal();});
+addEventListener("keydown",e=>{if(e.key==="Escape"&&!$("#modal").hidden)closeModal();});
+const mHead=(t,sub)=>`<div class="m-head"><h2 id="mtitle">${t}</h2><button class="iconbtn" onclick="closeModal()" aria-label="关闭">${icon("x")}</button></div>${sub?`<p class="sub">${sub}</p>`:""}`;
+window.closeModal=closeModal;
+
+/* 移出书架（任何位置的 data-rm 按钮） */
+document.addEventListener("click",e=>{const b=e.target.closest("[data-rm]");if(!b)return;e.preventDefault();e.stopPropagation();
+  const id=b.dataset.rm,t=P[id]?.title||"";const keep=removeFromShelf(id);TABS=TABS.filter(k=>k!==id);
+  if(location.hash.startsWith("#/read/"+id)){const nx=TABS[0];location.hash=nx?"#/read/"+nx:"#/read";}else route();
+  toastUndo(`已移出书架：${t.slice(0,40)}`,()=>{SHELF[id]=keep;saveShelf();PR=null;route();});});
+
+/* AI 补充书目 */
+document.addEventListener("click",e=>{if(e.target.closest("[data-expand]")){e.preventDefault();expandDialog();}});
+let EXP={subs:null};
+function expandDialog(){
+  const oa=SET.oaKey||SET.proxy;
+  openModal(`${mHead("往书架上补几本书","AI 会看一遍你现有的书架，找出最值得补充的几个子方向；勾选确认后，从 OpenAlex 取各方向被引最多的论文放进“想看”。")}
+    <div class="m-body">
+      <div class="field"><label for="ex-hint"><b>这次想补什么？</b> <span class="small-m">可留空，让 AI 自己判断</span></label><input id="ex-hint" placeholder="例如：多补一些近五年的实证研究；或者：平台经济" ></div>
+      <div class="field-row"><button class="btn primary" id="ex-go">${aiReady()?"让 AI 提方案":"按研究方向生成方案"}</button>${aiReady()?"":`<span class="hint">未连接 AI，将使用引导时的子方向或书架标签。</span>`}</div>
+      <div id="ex-list"></div>
+    </div>
+    <div class="m-foot"><label class="small-m">每个方向 <select id="ex-per"><option>2</option><option selected>3</option><option>5</option></select> 篇</label><span class="grow"></span>
+      <button class="btn ghost" onclick="closeModal()">取消</button><button class="btn primary" id="ex-add" disabled>放上书架</button></div>
+    ${oa?"":`<p class="hint err m-note">需要先在设置中填写 OpenAlex Key 才能取论文。</p>`}`);
+  const draw=()=>{const l=$("#ex-list");if(!EXP.subs){l.innerHTML="";return;}
+    l.innerHTML=EXP.subs.length?`<div class="sf-list">${EXP.subs.map((x,i)=>`<div class="sf ${x.on?"":"off"}"><label class="sf-h"><input type="checkbox" data-sf="${i}" ${x.on?"checked":""}><b>${esc(x.name)}</b></label>${x.why?`<p class="hint">${esc(x.why)}</p>`:""}<input class="sf-q" data-sq="${i}" value="${esc(x.query)}" aria-label="检索词"></div>`).join("")}</div>`:`<p class="hint">没有得到方案，换个说法再试。</p>`;
+    l.querySelectorAll("[data-sf]").forEach(c=>c.onchange=()=>{EXP.subs[+c.dataset.sf].on=c.checked;c.closest(".sf").classList.toggle("off",!c.checked);});
+    l.querySelectorAll("[data-sq]").forEach(i=>i.oninput=()=>EXP.subs[+i.dataset.sq].query=i.value.trim());
+    $("#ex-add").disabled=!oa||!EXP.subs.some(x=>x.on);};
+  EXP.subs=null;draw();
+  $("#ex-go").onclick=async e=>{const b=e.currentTarget;b.disabled=true;b.textContent="正在分析书架…";
+    try{EXP.subs=aiReady()?await aiExpand($("#ex-hint").value.trim()):(SET.profile?.res?.subfields||[]).map(x=>({...x,on:true})).concat(SET.profile?[]:topicKeys().slice(0,4).map(t=>({name:t,query:t,why:"来自书架标签；中文词请改成英文检索词",on:true})));}
+    catch(err){toast(err.message);EXP.subs=[];}b.disabled=false;b.textContent="重新生成方案";draw();};
+  $("#ex-add").onclick=async e=>{const b=e.currentTarget;const subs=EXP.subs.filter(x=>x.on&&x.query);b.disabled=true;
+    try{const n=await buildStarter(subs,+$("#ex-per").value,sf=>{b.textContent=`正在检索“${sf.name}”…`;});closeModal();toast(`已放上 ${n} 本，都在“想看”里`);exploreSet=null;route();}
+    catch(err){toast(err.message);b.disabled=false;b.textContent="放上书架";}};
+}
+
+/* 自动整理专题 */
+let ORG=null;
+async function organizeDialog(){
+  ORG={groups:null,mode:"merge"};
+  openModal(`${mHead("自动整理专题",aiReady()?"AI 正在阅读书架并提出分组方案，确认前不会改动任何东西。":"未连接 AI，先按论文的学科标签分组；连接 AI 后能按研究主题更细地分。")}<div class="m-body" id="org-body"><div class="wz-busy"><span class="typing">整理中…</span></div></div>
+    <div class="m-foot"><label class="small-m"><input type="radio" name="orgm" value="merge" checked> 合并到现有专题</label><label class="small-m"><input type="radio" name="orgm" value="replace"> 清空后重新分组</label><span class="grow"></span>
+      <button class="btn ghost" onclick="closeModal()">取消</button><button class="btn primary" id="org-apply" disabled>应用</button></div>`);
+  try{ORG.groups=aiReady()?await aiOrganize():ruleOrganize();}catch(e){toast(e.message+"，已改用按标签分组");ORG.groups=ruleOrganize();}
+  if($("#modal").hidden)return;
+  const sub=$("#modalc>.sub");if(sub)sub.textContent=aiReady()?"这是 AI 的分组方案，点“应用”之前不会改动任何东西；应用后也可以撤销。":"按论文的学科标签分组；连接 AI 后能按研究主题更细地分。";
+  const n=ORG.groups.reduce((a,g)=>a+g.ids.length,0),total=Object.keys(SHELF).filter(k=>P[k]).length;
+  $("#org-body").innerHTML=`<p class="hint">分成 ${ORG.groups.length} 个专题，覆盖 ${n}/${total} 篇。专题名可以直接修改，不想要的组可以取消勾选。</p><div class="org-list">${ORG.groups.map((g,i)=>`<div class="org"><label class="sf-h"><input type="checkbox" data-og="${i}" checked><input class="org-name" data-on="${i}" value="${esc(g.name)}" aria-label="专题名"></label>${g.why?`<p class="hint">${esc(g.why)}</p>`:""}<ul>${g.ids.map(id=>`<li>${esc(shortTitle(P[id]))} <span class="small-m">${yr(P[id])}</span></li>`).join("")}</ul></div>`).join("")}</div>`;
+  ORG.groups.forEach(g=>g.on=true);
+  $("#org-body").querySelectorAll("[data-og]").forEach(c=>c.onchange=()=>{ORG.groups[+c.dataset.og].on=c.checked;c.closest(".org").classList.toggle("off",!c.checked);});
+  $("#org-body").querySelectorAll("[data-on]").forEach(i=>i.oninput=()=>ORG.groups[+i.dataset.on].name=i.value.trim());
+  document.querySelectorAll("input[name=orgm]").forEach(r=>r.onchange=()=>ORG.mode=r.value);
+  $("#org-apply").disabled=false;
+  $("#org-apply").onclick=()=>{const before={cols:JSON.parse(JSON.stringify(COLS)),shelf:JSON.parse(JSON.stringify(SHELF))};
+    applyOrganize(ORG.groups.filter(g=>g.on&&g.name),ORG.mode);closeModal();colFilter="all";route();
+    toastUndo("专题已整理",()=>{COLS=before.cols;SHELF=before.shelf;store.set("cols",COLS);saveShelf();route();});};
+}
+
 /* ================= 视图：阅览台 ================= */
 let exploreSet=null,exploreOnlineRes=null;
 function hubCard(p,extra,cls=""){
@@ -564,7 +632,7 @@ function viewHub(){
       <p class="hint">从你的书架出发，沿引用网络走一步，随机遇见几篇还没读过的论文。</p>
       ${exploreSet.length?"":`<p class="hint">书架里的论文还没有已知的引用邻居。用 DOI 或 OpenAlex 导入的论文会带来引用关系。</p>`}<div class="hgrid">${exploreSet.map(x=>hubCard(x.p,x.via?`<p class="why">${x.dir==="up"?"被":"引用了"}你书架里的《${esc(shortTitle(P[x.via]))}》${x.dir==="up"?"引用":""}</p>`:`<p class="why">来自知识库</p>`,"ex")).join("")}</div>
       <div id="exres"></div></section>
-    <section class="hsec wide"><h2 class="section-label">AI 推荐<span class="hs-acts"><button class="linkbtn" id="airec">${AIREC?"重新生成":"生成推荐"}</button></span></h2>
+    <section class="hsec wide"><h2 class="section-label">AI 推荐<span class="hs-acts">${AIREC&&AIREC.picks.some(x=>!inShelf(x.id))?`<button class="linkbtn" id="addall">全部加入想看</button>`:""}<button class="linkbtn" data-expand>往书架补几本</button><button class="linkbtn" id="airec">${AIREC?"重新生成":"生成推荐"}</button></span></h2>
       <div id="airecbox">${aiRecHTML()}</div></section>
   </div>`;
   bindHub();
@@ -581,6 +649,7 @@ function bindHub(){
   if($("#closeall"))$("#closeall").onclick=()=>{TABS=[];SET.tabs=[];saveSet();viewHub();};
   v.querySelectorAll("[data-want]").forEach(b=>b.onclick=()=>{addToShelf(b.dataset.want,"todo");toast("已加入想看");viewHub();});
   $("#reroll").onclick=()=>{exploreSet=exploreSample(3);viewHub();};
+  if($("#addall"))$("#addall").onclick=()=>{let n=0;AIREC.picks.forEach(x=>{if(!inShelf(x.id)){addToShelf(x.id,"todo");n++;}});toast(`已把 ${n} 篇加入想看`);viewHub();};
   if($("#exonline"))$("#exonline").onclick=async e=>{const b=e.currentTarget;b.textContent="发现中…";
     try{const r=await exploreOnline();$("#exres").innerHTML=`<h3 class="dh">从《${esc(shortTitle(r.seed))}》出发，在 OpenAlex 发现</h3><div class="hgrid">${r.list.map(p=>hubCard(p,`<p class="why">${fmt(p.cites)} 次引用</p>`,"ex")).join("")||'<p class="hint">没有找到新的论文。</p>'}</div>`;bindHub();}
     catch(err){toast(err.message);}b.textContent="在线发现";};

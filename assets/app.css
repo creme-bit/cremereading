@@ -931,3 +931,31 @@ html.detail-c .detail{visibility:hidden;padding:0;border:0}
 .yrange{display:inline-flex;align-items:center;gap:4px;font-size:13px;color:var(--muted)}
 .yrange input{width:58px;height:28px;border:1px solid var(--line);border-radius:var(--r-pill);background:var(--surface);color:var(--text);text-align:center;font-size:13px;font-family:var(--font-mono)}
 .yrange input:focus{outline:0;border-color:var(--accent)}
+
+/* ================= 对话框与书架管理 ================= */
+.modal{position:fixed;inset:0;z-index:90;background:hsl(var(--shadow-color)/.35);display:grid;place-items:center;padding:24px;animation:fadein var(--dur-base) var(--ease-out)}
+.modal[hidden]{display:none}
+@keyframes fadein{from{opacity:0}}
+body.modal-open{overflow:hidden}
+.modal-card{width:min(760px,100%);max-height:calc(100vh - 48px);display:flex;flex-direction:column;background:var(--surface);border-radius:var(--r-modal);box-shadow:0 24px 60px hsl(var(--shadow-color)/.3);animation:pop var(--dur-slow) var(--ease-out);overflow:hidden}
+.m-head{display:flex;justify-content:space-between;align-items:center;padding:22px 26px 0}
+.m-head h2{font-family:var(--font-title);font-size:22px;margin:0}
+.modal-card>.sub{padding:0 26px;margin-top:6px}
+.m-body{padding:18px 26px;overflow:auto;display:flex;flex-direction:column;gap:16px}
+.m-body .field input{height:38px}
+.m-foot{display:flex;gap:10px;align-items:center;padding:14px 26px;border-top:1px solid var(--line);background:var(--bg);flex-wrap:wrap}
+.m-foot .grow{flex:1}
+.m-foot select{height:28px;border:1px solid var(--line);border-radius:var(--r-input);background:var(--surface);color:var(--text)}
+.m-note{padding:0 26px 14px;background:var(--bg);margin:0}
+.org-list{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+.org{background:var(--bg);border:1px solid var(--line);border-radius:var(--r-card);padding:12px 14px}
+.org.off{opacity:.45}
+.org-name{flex:1;border:0;border-bottom:1px dashed var(--line-strong);background:transparent;font-family:var(--font-title);font-size:15px;font-weight:600;color:var(--text);padding:2px 0;outline:0}
+.org-name:focus{border-bottom-color:var(--accent)}
+.org ul{margin:8px 0 0;padding-left:18px;font-size:13px;line-height:21px;color:var(--ink-2)}
+.book{position:relative}
+.bk-x{position:absolute;top:4px;right:4px;width:22px;height:22px;opacity:0;background:var(--surface);transition:opacity var(--dur-fast) var(--ease-out)}
+.book:hover .bk-x,.book:focus-within .bk-x{opacity:1}
+.bk-x:hover{color:var(--danger);background:var(--hover)}
+@media (hover:none){.bk-x{opacity:.6}}
+@media (max-width:860px){.org-list{grid-template-columns:1fr}.modal{padding:8px}}

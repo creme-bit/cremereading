@@ -1,5 +1,5 @@
 /**
- * 文脉 · 可选代理（Cloudflare Worker）
+ * creading · 代理（Cloudflare Worker）
  *
  * 作用：
  *   1. 解决浏览器直连 AI 接口时可能遇到的跨域（CORS）拦截；
@@ -53,7 +53,7 @@ export default {
       let u; try { u = new URL(url.searchParams.get("url") || ""); } catch (e) { return new Response("Bad url", { status: 400, headers: cors }); }
       if (u.protocol !== "https:" || !MINERU_HOST.test(u.hostname)) return new Response("Host not allowed", { status: 403, headers: cors });
       const up = url.pathname === "/mineru-put"
-        ? await fetch(u, { method: "PUT", body: request.body })
+        ? await fetch(u, { method: "PUT", body: await request.arrayBuffer() })
         : await fetch(u);
       const out = new Headers(cors); if (up.headers.get("content-type")) out.set("Content-Type", up.headers.get("content-type"));
       return new Response(up.body, { status: up.status, headers: out });

@@ -779,7 +779,7 @@ async function mineruParse(blob,name,onStep){
   const d=await mreq("/file-urls/batch",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({enable_formula:true,enable_table:true,language:"en",model_version:"vlm",files:[{name:(name||"paper").replace(/[^\w.\-]/g,"_").slice(0,80)+".pdf",is_ocr:false}]})});
   const up=(d.file_urls||d.files||[])[0];if(!d.batch_id||!up)throw new Error("MinerU 没有返回上传地址");
   onStep&&onStep("上传 PDF…");
-  await viaProxyOrDirect(up,{method:"PUT",body:blob},"/mineru-put");
+  await viaProxyOrDirect(up,{method:"PUT",body:new Blob([blob])},"/mineru-put"); // 不带 Content-Type，否则预签名校验失败
   const t0=Date.now();let row=null;
   while(Date.now()-t0<10*60e3){
     await new Promise(r=>setTimeout(r,4000));

@@ -220,7 +220,7 @@ function viewShelf(){
         <td class="r">${sc?`<span class="mini-score p-${sc.priority}" title="${esc(sc.verdict)}">${sc.overall.toFixed(1)}</span>`:`<span class="muted-s">—</span>`}</td>
         <td class="r mono">#${pagerank().rank[id]}</td>
         <td class="r mono">${fmt(p.cites)}</td>
-        <td>${s.dl?`<span class="ok-s">已存本地</span>`:dlBtn(p,"下载")}</td>
+        <td>${s.dl?`<span class="ok-s">已保存</span>`:dlBtn(p,"下载")}</td>
         <td class="r"><span class="rowact"><a class="btn ghost" href="#/lineage/${esc(id)}" title="查看脉络">${icon("lineage")}</a><button class="btn ghost" data-del="${esc(id)}" title="移出书架">移出</button></span></td></tr>`}).join("")}</tbody></table></div>`}
     </div>
   </div>`;
@@ -354,13 +354,16 @@ async function viewRead(id){
     let cur=null;st.querySelectorAll(".page h2,.page h3,.pdfpage").forEach(h=>{if(h.getBoundingClientRect().top<160)cur=h.id;});
     v.querySelectorAll("[data-sec]").forEach(a=>a.classList.toggle("on",a.dataset.sec===cur));};
   if($("#readonline"))$("#readonline").onclick=()=>readOnline(id);
-  if(!body){let blob=await idb.get(id);if(!blob){blob=await fsx.findPdf(id);if(blob)$("#onlinemsg")&&($("#onlinemsg").textContent="从本地文件夹读取");}if(blob&&curPaper===id)renderPdf(blob,id);}
+  if(!body){const blob=await getPdf(id);
+    if(blob&&curPaper===id)renderPdf(blob,id);
+    else if(fsx.handle&&SHELF[id]?.dl&&!(await fsx.ok(false))&&$("#pdfslot")){$("#pdfslot").insertAdjacentHTML("afterbegin",`<div class="online-box"><b>这篇的 PDF 在你的本地文件夹里</b><p class="hint">浏览器重启后需要你点一下，才能再次读取文件夹“${esc(fsx.name)}”。</p><div class="field-row"><button class="btn primary" id="grantread">授权并打开</button></div></div>`);
+      $("#grantread").onclick=async()=>{if(await fsx.ok(true)){const b2=await getPdf(id);b2?renderPdf(b2,id):toast("文件夹里没有找到这篇的 PDF");}};}}
 }
 async function readOnline(id){
   const p=P[id],url=pdfUrl(p),msg=$("#onlinemsg"),btn=$("#readonline"),save=$("#savecopy")?.checked;
   btn.disabled=true;btn.textContent="正在获取全文…";
   const got=await fetchPdf(url);if(curPaper!==id)return;
-  if(got){if(save){await idb.put(id,got.blob);fsx.savePdf(id,got.blob);askPersist();SHELF[id].dl=true;saveShelf();toast("已保存到本地");}
+  if(got){if(save){const w=await storePdf(id,got.blob);SHELF[id].dl=true;saveShelf();toast(w==="folder"?"已保存到本地文件夹":"已保存在浏览器中");}
     renderPdf(got.blob,id);return;}
   $("#pdfslot").innerHTML=`<p class="note-pdf">原文网站不允许网页直接读取，下面用浏览器自带的阅读器显示：可以正常阅读，但划词翻译、高亮和 AI 读取全文不可用。部署代理（设置页）后可以完整使用。<a href="${esc(url)}" target="_blank" rel="noopener">在新标签页打开</a></p><iframe class="pdfframe" src="${esc(url)}" title="${esc(p.title)} 全文"></iframe>`;
 }
@@ -502,6 +505,20 @@ async function translate(text,rect){
 function closeTr(){$("#tpop").classList.remove("on");if(trCtrl){trCtrl.abort();trCtrl=null;}}
 document.addEventListener("mousedown",e=>{if($("#tpop").classList.contains("on")&&!e.target.closest("#tpop,#seltool"))closeTr();});
 
+
+/* ---------- 下载 PDF：存到电脑并放进 creading ---------- */
+function toastLink(msg,url,label){const t=$("#toast");t.innerHTML=`${esc(msg)} <a class="linkbtn" href="${esc(url)}" target="_blank" rel="noopener">${esc(label)}</a>`;t.classList.add("on");clearTimeout(toastT);toastT=setTimeout(()=>t.classList.remove("on"),7000);}
+document.addEventListener("click",async e=>{
+  const b=e.target.closest("[data-dl]");if(!b)return;e.preventDefault();e.stopPropagation();
+  const id=b.dataset.dl,p=P[id],url=pdfUrl(p);if(!p||!url)return;const old=b.innerHTML;b.disabled=true;b.textContent="下载中…";
+  const got=await fetchPdf(url);
+  if(!got){b.disabled=false;b.innerHTML=old;toastLink("原网站不允许网页直接获取这份 PDF。请在原文页面下载，再用“导入 PDF”放进 creading。",url,"打开原文");return;}
+  addToShelf(id,"todo");const where=await storePdf(id,got.blob);SHELF[id].dl=true;saveShelf();
+  if(where!=="folder")download(fsx.fileName(id),got.blob);
+  toast(where==="folder"?`已保存到本地文件夹“${fsx.name}/creading”，可以直接在 creading 里阅读`:"已下载到电脑，并放进了 creading，可以直接阅读");
+  b.disabled=false;b.innerHTML=`${icon("down")}已下载`;
+  if(curPaper===id&&$("#pdfslot")&&location.hash.startsWith("#/read/"))renderPdf(got.blob,id);
+});
 
 /* ================= 视图：阅览台 ================= */
 let exploreSet=null,exploreOnlineRes=null;
@@ -1075,7 +1092,7 @@ async function viewSettings(){
       <div id="fsbox">${fsx.supported()?`<p class="hint">读取中…</p>`:`<p class="hint err">当前浏览器不支持（需要电脑上的 Chrome 或 Edge）。可以用下面的“导出备份”手动保存。</p>`}</div>
     </section>
     <section class="set-sec"><h2>浏览器内的 PDF</h2>
-      <p class="hint">PDF 同时保存在浏览器的 IndexedDB 数据库里，以便快速打开。它其实也在你的电脑硬盘上（浏览器的资料目录里），但只有本网站在这个浏览器里能读取：不是能双击打开的文件，换浏览器看不到，清除网站数据会一起删掉。想要看得见、能备份的普通文件，请连接上面的本地文件夹。</p>
+      <p class="hint">没有连接本地文件夹时，PDF 存在浏览器的 IndexedDB 数据库里。它<b>同样占用你的硬盘空间</b>（在浏览器的资料目录里），但只有本网站在这个浏览器里能读取：不是能双击打开的文件，换浏览器看不到，清除网站数据会一起删掉。连接本地文件夹并选择“只存在文件夹里”，就只保留一份普通文件。</p>
       <div id="pdfs" class="pdfs"><p class="hint">读取中…</p></div>
     </section>
     <section class="set-sec"><h2>代理（可选）</h2>
@@ -1117,14 +1134,18 @@ async function viewSettings(){
   // 本地文件夹
   if(fsx.supported()){const fb=$("#fsbox");const granted=await fsx.ok(false);
     fb.innerHTML=fsx.handle?`<p class="hint ${granted?"ok":""}">已连接文件夹：<b>${esc(fsx.name)}</b>${granted?" ✓ 自动保存中":"（浏览器重启后需要重新授权）"}</p>
-      <div class="field-row">${granted?`<button class="btn" id="fs-now">${icon("down")}立即备份</button><button class="btn" id="fs-all">把浏览器中的 PDF 全部写入文件夹</button>`:`<button class="btn primary" id="fs-grant">重新授权</button>`}<button class="btn ghost" id="fs-pick">换一个文件夹</button><button class="btn ghost danger" id="fs-forget">断开</button></div>`
+      ${granted?`<div class="field"><span class="small-m">PDF 保存方式</span>
+        <label class="wz-check small"><input type="radio" name="pst" value="folder" ${SET.pdfStore!=="both"?"checked":""}> 只存在文件夹里（推荐，不重复占用空间）</label>
+        <label class="wz-check small"><input type="radio" name="pst" value="both" ${SET.pdfStore==="both"?"checked":""}> 文件夹和浏览器各存一份（浏览器重启后不用授权也能打开）</label></div>`:""}
+      <div class="field-row">${granted?`<button class="btn" id="fs-now">${icon("down")}立即备份</button><button class="btn" id="fs-all">把浏览器里的 PDF 移到文件夹（释放空间）</button>`:`<button class="btn primary" id="fs-grant">重新授权</button>`}<button class="btn ghost" id="fs-pick">换一个文件夹</button><button class="btn ghost danger" id="fs-forget">断开</button></div>`
       :`<div class="field-row"><button class="btn primary" id="fs-pick">${icon("up")}选择文件夹</button><span class="hint">建议新建一个专用文件夹，例如“文档/论文库”。</span></div>`;
     const re=()=>viewSettings();
-    if($("#fs-pick"))$("#fs-pick").onclick=async()=>{try{await fsx.pick();toast("已连接文件夹，并写入了一份备份");re();}catch(e){if(e.name!=="AbortError")toast(e.message);}};
+    if($("#fs-pick"))$("#fs-pick").onclick=async()=>{try{await fsx.pick();if(!SET.pdfStore){SET.pdfStore="folder";saveSet();}toast("已连接文件夹，并写入了一份备份");re();}catch(e){if(e.name!=="AbortError")toast(e.message);}};
     if($("#fs-grant"))$("#fs-grant").onclick=async()=>{if(await fsx.ok(true)){await fsx.backup();toast("已授权");}re();};
     if($("#fs-forget"))$("#fs-forget").onclick=async()=>{await fsx.forget();toast("已断开，文件夹里的文件不会被删除");re();};
     if($("#fs-now"))$("#fs-now").onclick=async()=>{await fsx.backup();toast("已备份到文件夹");};
-    if($("#fs-all"))$("#fs-all").onclick=async e=>{const b=e.currentTarget;const ks=await idb.keys();for(let i=0;i<ks.length;i++){b.textContent=`写入中 ${i+1}/${ks.length}…`;const bl=await idb.get(ks[i]);if(bl)await fsx.savePdf(ks[i],bl);}b.textContent="已全部写入 ✓";};
+    if($("#fs-all"))$("#fs-all").onclick=async e=>{const b=e.currentTarget;try{const n=await movePdfsToFolder((i,t)=>{b.textContent=`移动中 ${i}/${t}…`;});toast(`已把 ${n} 个 PDF 移到文件夹，浏览器里的副本已删除`);re();}catch(err){toast(err.message);}};
+    fb.querySelectorAll("input[name=pst]").forEach(r=>r.onchange=()=>{SET.pdfStore=r.value;saveSet();});
   }
   // 本地 PDF 列表
   const keys=await idb.keys();const box=$("#pdfs");if(!box)return;

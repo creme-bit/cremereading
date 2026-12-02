@@ -110,7 +110,7 @@ function hi(text,q){const t=esc(text);if(!q)return t;
   const w=q.trim().split(/\s+/).filter(Boolean).map(x=>esc(x).replace(/[.*+?^${}()|[\]\\]/g,"\\$&"));
   return w.length?t.replace(new RegExp("("+w.join("|")+")","gi"),'<mark class="q">$1</mark>'):t;}
 function dlBtn(p,label="PDF"){const u=pdfUrl(p);
-  return u?`<a class="btn ghost" href="${esc(u)}" target="_blank" rel="noopener">${icon("down")}${label}</a>`
+  return u?`<button class="btn ghost" data-dl="${esc(p.id)}" title="下载到电脑，并放进 creading 直接阅读">${icon("down")}${label}</button>`
           :`<span class="btn ghost" aria-disabled="true" title="暂无开放获取 PDF">${icon("down")}无公开 PDF</span>`;}
 function counts(){$("#c-shelf").textContent=Object.keys(SHELF).filter(k=>P[k]).length;$("#c-notes").textContent=NOTES.length;$("#c-write").textContent=IDEAS.length;
   const on=[SET.oaKey||SET.proxy?"OpenAlex 已配置":"OpenAlex 未配置 Key",SET.aiKey||SET.proxy?"AI 已配置":"AI 未配置"];
@@ -293,7 +293,7 @@ async function importLocalPdf(file,attachTo,mine){
     id="local-"+Date.now().toString(36);
     importPaper({id,local:true,mine:!!mine,title:file.name.replace(/\.pdf$/i,""),authors:mine?"我":"本地导入",year:mine?new Date().getFullYear():null,venue:mine?"我的文章":"本地 PDF",cites:null,tags:[mine?"我的文章":"本地"],refs:[],sum:mine?"我自己的文章。可以在阅览页让 AI 帮你找问题、提建议。":"本地导入的 PDF。可在阅览页让 AI 生成摘要，或用 DOI 关联到 OpenAlex 补全信息。"},"reading");
   }
-  await idb.put(id,file); fsx.savePdf(id,file); askPersist(); SHELF[id]=Object.assign(SHELF[id]||{st:"reading",pg:0,cols:[]},{dl:true}); saveShelf();
+  await storePdf(id,file); SHELF[id]=Object.assign(SHELF[id]||{st:"reading",pg:0,cols:[]},{dl:true}); saveShelf();
   return id;
 }
 
@@ -486,3 +486,20 @@ function setSeedData(on){
 }
 function setSeedOff(off){setSeedData(!off);}
 if((STORED_SET.v||0)<5){ if(STORED_SET.v) setSeedData(false); SET.v=5; saveSet(); }
+
+/* ================= PDF 存储：只存一份 =================
+ * 连接了本地文件夹且选择“只存文件夹”时，PDF 只写进文件夹，浏览器里不再另存一份。
+ */
+async function storePdf(id,blob){
+  const folderOnly=SET.pdfStore!=="both"&&await fsx.ok(false);
+  if(folderOnly){await fsx.write(fsx.fileName(id),blob);}
+  else{await idb.put(id,blob);fsx.savePdf(id,blob);askPersist();}
+  return folderOnly?"folder":"browser";
+}
+async function getPdf(id){return (await idb.get(id))||(await fsx.findPdf(id));}
+async function movePdfsToFolder(onStep){
+  if(!await fsx.ok(true))throw new Error("需要先授权访问本地文件夹");
+  const ks=await idb.keys();let n=0;
+  for(const k of ks){onStep&&onStep(n+1,ks.length);const b=await idb.get(k);if(b){await fsx.write(fsx.fileName(k),b);await idb.del(k);n++;}}
+  return n;
+}

@@ -12,6 +12,10 @@
  *   /crossref/*  → https://api.crossref.org
  *   /s2/*        → https://api.semanticscholar.org（可选 S2_KEY）
  *   /epmc/*      → https://www.ebi.ac.uk
+ *   /arxivhtml/* → https://arxiv.org/html/（arXiv 官方网页版）
+ *   /ar5iv/*     → https://ar5iv.labs.arxiv.org/html/（较早论文的网页版）
+ *   /mineru/*    → https://mineru.net/api/v4/*（MinerU 论文解析；可在 MINERU_TOKEN 中存 Token）
+ *   /mineru-put?url=… / /mineru-file?url=… → MinerU 的上传地址与结果下载（仅限其存储域名）
  *   /pdf?url=…   → 读取开放获取 PDF（让“在线阅读”能划词翻译），仅限 https，最大 60MB
  *
  * 需要在 Worker 的 Settings → Variables 中设置：
@@ -21,6 +25,7 @@
  *                    https://creme-bit.github.io
  *   AI_BASE          （文本，可选）默认 https://api.deepseek.com
  *   S2_KEY           （Secret，可选）Semantic Scholar API Key，可提高额度
+ *   MINERU_TOKEN     （Secret，可选）MinerU API Token
  *
  * 只允许 ALLOWED_ORIGINS 中的网站调用，防止别人盗用你的额度。
  */
@@ -31,8 +36,8 @@ export default {
     const okOrigin = allowed.includes(origin);
     const cors = {
       "Access-Control-Allow-Origin": okOrigin ? origin : "null",
-      "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
-      "Access-Control-Allow-Headers": "Content-Type",
+      "Access-Control-Allow-Methods": "GET, POST, PUT, OPTIONS",
+      "Access-Control-Allow-Headers": "Content-Type, Authorization",
       "Access-Control-Max-Age": "86400",
       "Vary": "Origin",
     };
@@ -43,6 +48,33 @@ export default {
     let target, headers = new Headers();
     headers.set("Content-Type", request.headers.get("Content-Type") || "application/json");
 
+    const MINERU_HOST = /(^|\.)(mineru\.net|openxlab\.org\.cn|aliyuncs\.com)$/i;
+    if (url.pathname === "/mineru-put" || url.pathname === "/mineru-file") {
+      let u; try { u = new URL(url.searchParams.get("url") || ""); } catch (e) { return new Response("Bad url", { status: 400, headers: cors }); }
+      if (u.protocol !== "https:" || !MINERU_HOST.test(u.hostname)) return new Response("Host not allowed", { status: 403, headers: cors });
+      const up = url.pathname === "/mineru-put"
+        ? await fetch(u, { method: "PUT", body: request.body })
+        : await fetch(u);
+      const out = new Headers(cors); if (up.headers.get("content-type")) out.set("Content-Type", up.headers.get("content-type"));
+      return new Response(up.body, { status: up.status, headers: out });
+    }
+    if (url.pathname.startsWith("/mineru/")) {
+      const t = new URL("https://mineru.net/api/v4/" + url.pathname.slice(8) + url.search);
+      const h = new Headers({ "Content-Type": request.headers.get("Content-Type") || "application/json" });
+      const auth = request.headers.get("Authorization") || (env.MINERU_TOKEN ? "Bearer " + env.MINERU_TOKEN : "");
+      if (auth) h.set("Authorization", auth);
+      const up = await fetch(t, { method: request.method, headers: h, body: request.method === "POST" ? request.body : undefined });
+      const out = new Headers(cors); out.set("Content-Type", "application/json");
+      return new Response(up.body, { status: up.status, headers: out });
+    }
+    if (url.pathname.startsWith("/arxivhtml/") || url.pathname.startsWith("/ar5iv/")) {
+      const id = url.pathname.split("/").slice(2).join("/");
+      if (!/^[\w.\-\/]+$/.test(id)) return new Response("Bad id", { status: 400, headers: cors });
+      const t = url.pathname.startsWith("/ar5iv/") ? "https://ar5iv.labs.arxiv.org/html/" + id : "https://arxiv.org/html/" + id;
+      const up = await fetch(t, { headers: { "User-Agent": "creading-proxy" }, redirect: "follow" });
+      const out = new Headers(cors); out.set("Content-Type", "text/html; charset=utf-8");
+      return new Response(up.body, { status: up.status, headers: out });
+    }
     if (url.pathname === "/pdf") {
       const src = url.searchParams.get("url") || "";
       let u; try { u = new URL(src); } catch (e) { return new Response("Bad url", { status: 400, headers: cors }); }

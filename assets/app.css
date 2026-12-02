@@ -1005,3 +1005,36 @@ body.modal-open{overflow:hidden}
 .wim{font-family:var(--font-mono);font-size:.86em;background:var(--surface-2);padding:0 4px;border-radius:3px}
 .webtext .wtable{font-family:var(--font-ui);font-size:.82em;color:var(--muted);border:1px dashed var(--line-strong);border-radius:var(--r-input);padding:8px 12px}
 .webtext .wrule{opacity:.72}
+
+/* ================= 网页版排版来源 ================= */
+.engbar{display:flex;flex-wrap:wrap;align-items:center;gap:6px;font-family:var(--font-ui);margin:8px 0 12px;padding:8px 10px;background:var(--surface-2);border-radius:var(--r-card)}
+.engbar .grow{flex:1}
+.eng{display:inline-flex;align-items:center;gap:4px;height:28px;padding:0 10px;border:1px solid transparent;border-radius:var(--r-pill);background:transparent;color:var(--muted);font-size:13px;cursor:pointer}
+.eng:hover{background:var(--surface);color:var(--text)}
+.eng[aria-checked=true]{background:var(--surface);color:var(--accent);border-color:var(--accent);font-weight:500}
+.eng small{font-size:10px;color:var(--faint);border:1px solid var(--line-strong);border-radius:4px;padding:0 4px;line-height:14px}
+.webtext figure{margin:1.2em 0;text-align:center}
+.webtext img,.arxiv-html img{max-width:100%;height:auto;background:#fff;border-radius:4px}
+.wtbl,.arxiv-html .ltx_tabular{overflow-x:auto;margin:1em 0;font-family:var(--font-ui);font-size:.8em}
+.wtbl table,.arxiv-html table{border-collapse:collapse;min-width:60%;margin:0 auto}
+.wtbl td,.wtbl th,.arxiv-html td,.arxiv-html th{border-bottom:1px solid var(--line);padding:4px 8px;text-align:left}
+.tex.disp{display:block;text-align:center;margin:1em 0;overflow-x:auto}
+math{font-size:1.05em}
+math[display=block]{display:block;margin:.8em 0;overflow-x:auto}
+.arxiv-html{line-height:1.85}
+.arxiv-html .ltx_title_document{font-size:1.4em;line-height:1.3;margin:.6em 0}
+.arxiv-html .ltx_authors{font-family:var(--font-ui);font-size:.8em;color:var(--muted);margin-bottom:1em}
+.arxiv-html .ltx_abstract{font-size:.94em;margin:0 0 1.5em;padding-bottom:1em;border-bottom:1px solid var(--line)}
+.arxiv-html h1,.arxiv-html h2,.arxiv-html h3,.arxiv-html h4,.arxiv-html h5,.arxiv-html h6{font-family:var(--font-title);line-height:1.35;margin:1.5em 0 .5em;scroll-margin-top:72px}
+.arxiv-html h2{font-size:1.3em}.arxiv-html h3{font-size:1.12em}.arxiv-html h4,.arxiv-html h5,.arxiv-html h6{font-size:1em}
+.arxiv-html .ltx_para{margin:0 0 .9em}
+.arxiv-html .ltx_p{margin:0}
+.arxiv-html .ltx_equation,.arxiv-html .ltx_equationgroup{overflow-x:auto;margin:.8em 0}
+.arxiv-html .ltx_tag{color:var(--muted);font-size:.85em;padding-left:1em}
+.arxiv-html figure{margin:1.2em 0;text-align:center}
+.arxiv-html figcaption{font-family:var(--font-ui);font-size:.8em;color:var(--ink-2);margin-top:6px;text-align:left}
+.arxiv-html .ltx_bibliography{font-size:.82em;line-height:1.6}
+.arxiv-html .ltx_bibitem{margin-bottom:.5em}
+.arxiv-html .ltx_note_outer{font-size:.82em;color:var(--ink-2)}
+.arxiv-html .ltx_note_mark{color:var(--accent)}
+.arxiv-html a{color:var(--up)}

@@ -718,3 +718,110 @@ async function aiReflow(data,onProg){
   if(res.every(r=>!r.ok))throw new Error(res[0]?.why&&res[0].why.length<80?res[0].why:"AI 输出未通过原文比对");
   return {blocks,fallback,ts:Date.now(),model:SET.aiModel};
 }
+
+/* ================= 外部 HTML 安全清洗（白名单） ================= */
+const SAFE_TAGS=new Set("p h1 h2 h3 h4 h5 h6 section article div span em i b strong u sup sub small a ul ol li dl dt dd table thead tbody tfoot tr td th caption colgroup col figure figcaption img br hr blockquote cite code pre q abbr math semantics annotation annotation-xml mrow mi mo mn ms mtext mspace msup msub msubsup mfrac msqrt mroot mover munder munderover mtable mtr mtd mstyle mpadded mphantom menclose mmultiscripts mprescripts none mlabeledtr maction".split(" "));
+const DROP_TAGS=new Set(["script","style","iframe","object","embed","form","input","button","select","textarea","link","meta","nav","header","footer","noscript","svg"]);
+const SAFE_ATTR=/^(class|colspan|rowspan|alt|title|id|display|mathvariant|stretchy|fence|separator|lspace|rspace|accent|accentunder|linethickness|columnalign|rowspacing|columnspacing|movablelimits|scriptlevel|displaystyle|encoding|width|height|align|valign)$/i;
+function sanitizeHTML(root,base){
+  const walk=el=>{[...el.childNodes].forEach(n=>{
+    if(n.nodeType===8){n.remove();return;}
+    if(n.nodeType!==1)return;
+    const tag=n.tagName.toLowerCase();
+    if(DROP_TAGS.has(tag)){n.remove();return;}
+    if(!SAFE_TAGS.has(tag)){walk(n);n.replaceWith(...n.childNodes);return;}
+    [...n.attributes].forEach(a=>{const nm=a.name.toLowerCase();
+      if(nm==="href"&&tag==="a"){try{const u=new URL(a.value,base);if(/^https?:$/.test(u.protocol)){n.setAttribute("href",u.href);n.setAttribute("target","_blank");n.setAttribute("rel","noopener");}else n.removeAttribute(a.name);}catch(e){n.removeAttribute(a.name);}return;}
+      if(nm==="src"&&tag==="img"){try{const u=new URL(a.value,base);/^(https?:|blob:)$/.test(u.protocol)?n.setAttribute("src",u.href):n.removeAttribute(a.name);}catch(e){n.removeAttribute(a.name);}return;}
+      if(nm==="id"){n.setAttribute("id","x-"+a.value.replace(/[^\w-]/g,""));return;}
+      if(!SAFE_ATTR.test(nm))n.removeAttribute(a.name);});
+    walk(n);});};
+  walk(root);return root;
+}
+
+/* ================= arXiv 官方网页版（LaTeXML 生成） ================= */
+async function fetchArxivHTML(arxivId){
+  const id=arxivId.replace(/v\d+$/,"");
+  const tries=[[`https://arxiv.org/html/${id}`,`/arxivhtml/${id}`],[`https://ar5iv.labs.arxiv.org/html/${id}`,`/ar5iv/${id}`]];
+  for(const [direct,proxy] of tries){
+    for(const url of [direct,SET.proxy?SET.proxy.replace(/\/$/,"")+proxy:null].filter(Boolean)){
+      try{const r=await fetch(url);if(!r.ok)continue;const html=await r.text();
+        const d=new DOMParser().parseFromString(html,"text/html");const art=d.querySelector("article.ltx_document, .ltx_page_content article, article");
+        if(!art||art.textContent.length<500)continue;
+        art.querySelectorAll(".ltx_page_footer,.ltx_role_navigation,.ltx_dates,.package-alerts,.ltx_ERROR,.ltx_authors_1line .ltx_role_email").forEach(e=>e.remove());
+        sanitizeHTML(art,direct.endsWith("/")?direct:direct+"/");
+        return {html:art.innerHTML,src:direct,ts:Date.now()};
+      }catch(e){}
+    }
+  }
+  throw new Error(SET.proxy?"arXiv 上没有这篇论文的网页版（只有用 LaTeX 提交、且转换成功的论文才有）":"需要先部署代理：arXiv 不允许网页直接读取它的 HTML");
+}
+
+/* ================= MinerU 专业解析 ================= */
+async function mreq(path,opt={}){
+  const headers=Object.assign({},opt.headers||{});if(SET.mineruKey)headers.Authorization="Bearer "+SET.mineruKey;
+  const direct="https://mineru.net/api/v4"+path,proxy=SET.proxy?SET.proxy.replace(/\/$/,"")+"/mineru"+path:null;
+  let r=null,err=null;
+  for(const u of [direct,proxy].filter(Boolean)){try{r=await fetch(u,Object.assign({},opt,{headers}));break;}catch(e){err=e;}}
+  if(!r)throw new Error(SET.proxy?"无法连接 MinerU":"无法连接 MinerU（浏览器拦截了跨域请求），请部署代理");
+  const j=await r.json().catch(()=>({}));
+  if(!r.ok||(j.code!==undefined&&j.code!==0))throw new Error("MinerU："+(j.msg||j.message||("错误 "+r.status))+(r.status===401?"（Token 无效或过期）":""));
+  return j.data;
+}
+async function viaProxyOrDirect(url,opt,route){
+  try{const r=await fetch(url,opt);if(r.ok)return r;}catch(e){}
+  if(!SET.proxy)throw new Error("文件传输被浏览器拦截，请部署代理");
+  const r=await fetch(SET.proxy.replace(/\/$/,"")+route+"?url="+encodeURIComponent(url),opt);if(!r.ok)throw new Error("代理传输失败 "+r.status);return r;
+}
+async function mineruParse(blob,name,onStep){
+  if(!SET.mineruKey&&!SET.proxy)throw new Error("请先在设置中填写 MinerU Token");
+  onStep&&onStep("申请上传链接…");
+  const d=await mreq("/file-urls/batch",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({enable_formula:true,enable_table:true,language:"en",model_version:"vlm",files:[{name:(name||"paper").replace(/[^\w.\-]/g,"_").slice(0,80)+".pdf",is_ocr:false}]})});
+  const up=(d.file_urls||d.files||[])[0];if(!d.batch_id||!up)throw new Error("MinerU 没有返回上传地址");
+  onStep&&onStep("上传 PDF…");
+  await viaProxyOrDirect(up,{method:"PUT",body:blob},"/mineru-put");
+  const t0=Date.now();let row=null;
+  while(Date.now()-t0<10*60e3){
+    await new Promise(r=>setTimeout(r,4000));
+    const s=await mreq("/extract-results/batch/"+d.batch_id);row=(s.extract_result||[])[0];
+    if(!row)continue;
+    if(row.state==="failed")throw new Error("MinerU 解析失败："+(row.err_msg||""));
+    if(row.state==="done"&&row.full_zip_url)break;
+    const pr=row.extract_progress;onStep&&onStep(pr?`解析中… ${pr.extracted_pages}/${pr.total_pages} 页`:"排队解析中…");
+  }
+  if(!row||row.state!=="done")throw new Error("MinerU 解析超时，请稍后重试");
+  onStep&&onStep("下载结果…");
+  const zr=await viaProxyOrDirect(row.full_zip_url,{},"/mineru-file");
+  await loadScript("assets/vendor/jszip.min.js");
+  const zip=await window.JSZip.loadAsync(await zr.blob());
+  const mdFile=Object.values(zip.files).find(f=>/full\.md$/i.test(f.name))||Object.values(zip.files).find(f=>/\.md$/i.test(f.name));
+  if(!mdFile)throw new Error("结果中没有找到 Markdown");
+  const md=await mdFile.async("string");const images={};
+  for(const f of Object.values(zip.files)){if(!f.dir&&/\.(png|jpe?g|gif|webp)$/i.test(f.name)){images[f.name.split("/").slice(-2).join("/")]=await f.async("blob");}}
+  return {md,images,ts:Date.now()};
+}
+
+/* ================= Markdown（含表格、图片、公式）渲染 ================= */
+function renderMarkdown(md,images){
+  const urls={};Object.entries(images||{}).forEach(([k,b])=>{urls[k]=URL.createObjectURL(b);urls[k.split("/").pop()]=urls[k];});
+  const out=[];const lines=md.replace(/\r/g,"").split("\n");let para=[];
+  const inline=t=>esc(t).replace(/\$([^$\n]{1,300})\$/g,(m,x)=>`<span class="tex" data-tex="${x}"></span>`).replace(/\*\*([^*]+)\*\*/g,"<b>$1</b>").replace(/(^|[^*])\*([^*\n]+)\*/g,"$1<i>$2</i>");
+  const flushP=()=>{const t=para.join(" ").trim();if(t)out.push(`<p>${inline(t)}</p>`);para=[];};
+  for(let i=0;i<lines.length;i++){
+    const l=lines[i],t=l.trim();
+    if(!t){flushP();continue;}
+    let m;
+    if(m=t.match(/^(#{1,6})\s+(.*)$/)){flushP();const lv=Math.min(4,m[1].length+1);out.push(`<h${lv} class="wh">${inline(m[2])}</h${lv}>`);continue;}
+    if(t.startsWith("$$")){flushP();let buf=t.slice(2);while(!/\$\$\s*$/.test(buf)&&i+1<lines.length)buf+="\n"+lines[++i];out.push(`<div class="tex disp" data-tex="${esc(buf.replace(/\$\$\s*$/,"").trim())}"></div>`);continue;}
+    if(m=t.match(/^!\[([^\]]*)\]\(([^)]+)\)/)){flushP();const src=urls[m[2]]||urls[m[2].split("/").pop()];if(src)out.push(`<figure><img src="${src}" alt="${esc(m[1])}"></figure>`);continue;}
+    if(/^<table/i.test(t)){flushP();let buf=l;while(!/<\/table>/i.test(buf)&&i+1<lines.length)buf+="\n"+lines[++i];
+      const d=new DOMParser().parseFromString(buf,"text/html");const tb=d.querySelector("table");if(tb){sanitizeHTML(tb.parentNode,location.href);out.push(`<div class="wtbl">${tb.outerHTML}</div>`);}continue;}
+    para.push(t);
+  }
+  flushP();return out.join("");
+}
+async function renderMath(root){
+  const els=root.querySelectorAll(".tex[data-tex]");if(!els.length)return;
+  try{await loadScript("assets/vendor/katex.min.js");}catch(e){return;}
+  els.forEach(el=>{try{el.innerHTML=window.katex.renderToString(el.dataset.tex,{output:"mathml",displayMode:el.classList.contains("disp"),throwOnError:false,strict:"ignore"});}catch(e){el.textContent=el.dataset.tex;}});
+}

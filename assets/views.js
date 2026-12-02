@@ -328,7 +328,7 @@ async function viewRead(id){
         <h1 class="p-title">${esc(p.title)}</h1>
         <div class="p-auth">${esc(p.authors)}<br><span class="mono">${venueYear(p)}</span></div>
         ${body?body.html:`<p class="abs"><b>摘要。</b>${esc(p.sum)}</p><div id="pdfslot">${pdfUrl(p)?`<div class="online-box"><b>这篇论文有开放获取全文</b><p class="hint">可以不下载，直接在这里阅读，划词翻译、高亮和提问照常可用。</p>
-          <div class="field-row"><button class="btn primary" id="readonline">${icon("book")}在线阅读</button><label class="wz-check small"><input type="checkbox" id="savecopy"> 同时保存到本地</label><a class="linkbtn" href="${esc(pdfUrl(p))}" target="_blank" rel="noopener">在新标签页打开原文</a></div><p class="hint" id="onlinemsg"></p></div>`
+          ${p.arxiv?`<div class="field-row"><button class="btn primary" id="readarxiv">${icon("book")}阅读 arXiv 官方网页版</button><span class="hint">结构和公式最准确，需要代理</span></div>`:""}<div class="field-row"><button class="btn ${p.arxiv?"":"primary"}" id="readonline">${icon("book")}在线阅读 PDF</button><label class="wz-check small"><input type="checkbox" id="savecopy"> 同时保存到本地</label><a class="linkbtn" href="${esc(pdfUrl(p))}" target="_blank" rel="noopener">在新标签页打开原文</a></div><p class="hint" id="onlinemsg"></p></div>`
         :`<p class="note-pdf">这篇论文没有找到开放获取全文。点上方“导入 PDF”选择你已有的文件，就能在这里阅读、划词翻译和批注；也可以用右侧“其他来源”去知网、Google 学术等处查找。</p>`}</div>`}
       </article>
     </div>
@@ -370,8 +370,10 @@ async function viewRead(id){
     let cur=null;st.querySelectorAll(".page h2,.page h3,.page h4,.pdfpage").forEach(h=>{if(h.getBoundingClientRect().top<160)cur=h.id;});
     v.querySelectorAll("[data-sec]").forEach(a=>a.classList.toggle("on",a.dataset.sec===cur));};
   if($("#readonline"))$("#readonline").onclick=()=>readOnline(id);
+  if($("#readarxiv"))$("#readarxiv").onclick=()=>{if(SHELF[id]){SHELF[id].view="web";SHELF[id].engine="arxiv";saveShelf();}renderWeb(null,id,"arxiv");};
   if(!body){const blob=await getPdf(id);
     if(blob&&curPaper===id)renderPdf(blob,id);
+    else if(!blob&&p.arxiv&&SHELF[id]?.engine==="arxiv"&&await idb.meta("arxiv:"+id).catch(()=>null))renderWeb(null,id,"arxiv");
     else if(fsx.handle&&SHELF[id]?.dl&&!(await fsx.ok(false))&&$("#pdfslot")){$("#pdfslot").insertAdjacentHTML("afterbegin",`<div class="online-box"><b>这篇的 PDF 在你的本地文件夹里</b><p class="hint">浏览器重启后需要你点一下，才能再次读取文件夹“${esc(fsx.name)}”。</p><div class="field-row"><button class="btn primary" id="grantread">授权并打开</button></div></div>`);
       $("#grantread").onclick=async()=>{if(await fsx.ok(true)){const b2=await getPdf(id);b2?renderPdf(b2,id):toast("文件夹里没有找到这篇的 PDF");}};}}
 }
@@ -418,45 +420,72 @@ async function renderOriginal(blob,id,toPage){
     applyHighlights(id);
   }catch(e){slot.innerHTML=`<p class="note-pdf">PDF 载入失败：${esc(e.message)}</p>`;}
 }
-async function renderWeb(blob,id){
+/* ---------- 网页版：多种排版来源 ---------- */
+const ENGINES={rule:"规则排版",ai:"AI 精排",mineru:"MinerU",arxiv:"arXiv 官方"};
+const ENG_DESC={rule:"按字号和位置自动重排，免费、即时，复杂版面容易出错",ai:"AI 整理断句和标题，原文逐词比对，需连接 AI",mineru:"专业论文解析：公式、表格、图片都能还原，需 MinerU Token",arxiv:"arXiv 用作者的 LaTeX 源文件生成，结构和公式最准确"};
+function enginesFor(id,blob){const p=P[id],e=[];if(blob){e.push("rule","ai","mineru");}if(p?.arxiv)e.push("arxiv");return e;}
+async function engineCache(id,eng,blob){
+  if(eng==="rule"||eng==="ai"){const d=await idb.meta("web:"+id).catch(()=>null);if(!d||d.v!==2||(blob&&d.size!==blob.size))return null;return eng==="ai"?(d.ai?d:null):d;}
+  return await idb.meta(eng+":"+id).catch(()=>null);
+}
+async function renderWeb(blob,id,force){
   const slot=$("#pdfslot");if(!slot)return;slot.dataset.mode="web";
+  const avail=enginesFor(id,blob);if(!avail.length){slot.innerHTML=`<p class="note-pdf">这篇论文没有 PDF，也不是 arXiv 论文，无法生成网页版。</p>`;return;}
+  const cached={};for(const e of avail)cached[e]=!!(await engineCache(id,e,blob));
+  let eng=force||SHELF[id]?.engine;if(!avail.includes(eng))eng=cached.arxiv?"arxiv":cached.mineru?"mineru":cached.ai?"ai":avail[0];
+  if(SHELF[id]&&SHELF[id].engine!==eng){SHELF[id].engine=eng;saveShelf();}
+  const bar=`<div class="engbar" role="radiogroup" aria-label="排版来源"><span class="small-m">排版来源</span>${avail.map(e=>`<button class="eng" data-eng="${e}" role="radio" aria-checked="${e===eng}" title="${esc(ENG_DESC[e])}">${ENGINES[e]}${cached[e]||e==="rule"?"":`<small>生成</small>`}</button>`).join("")}<span class="grow"></span><span class="small-m" id="engmsg"></span></div>`;
+  slot.innerHTML=bar+`<div id="webbody"><p class="note-pdf">准备中…</p></div>`;
+  slot.querySelectorAll("[data-eng]").forEach(b=>b.onclick=()=>renderWeb(blob,id,b.dataset.eng));
+  const msg=t=>{const m=$("#engmsg");if(m)m.textContent=t;};
+  const body=$("#webbody");
   try{
-    let data=await idb.meta("web:"+id).catch(()=>null);
-    if(!data||data.v!==2||data.size!==blob.size){
-      slot.innerHTML=`<p class="note-pdf" id="webprog">正在转换为网页版…</p>`;
-      const doc=await loadPdfDoc(blob,id);if(curPaper!==id)return;
-      data=await pdfToBlocks(doc,(n,t)=>{const el=$("#webprog");if(el)el.textContent=`正在转换为网页版… 第 ${n}/${t} 页`;});data.size=blob.size;
-      idb.meta("web:"+id,data).catch(()=>{});
+    let html="",pageMarks=false,note="";
+    if(eng==="rule"||eng==="ai"){
+      let data=await engineCache(id,"rule",blob);
+      if(!data){msg("正在转换…");const doc=await loadPdfDoc(blob,id);if(curPaper!==id)return;data=await pdfToBlocks(doc,(n,t)=>msg(`正在转换… ${n}/${t} 页`));data.size=blob.size;idb.meta("web:"+id,data).catch(()=>{});}
+      if(eng==="ai"&&!data.ai){if(!aiReady()){body.innerHTML=`<p class="note-pdf">AI 精排需要先在<a href="#/settings">设置</a>中连接 AI。</p>`;return;}
+        msg("AI 排版中…");data.ai=await aiReflow(data,(d,t)=>msg(`AI 排版中… ${d}/${t} 段`));idb.meta("web:"+id,data).catch(()=>{});
+        if(data.ai.fallback.length)toast(`AI 排版完成；第 ${data.ai.fallback.join("、")} 页未通过原文比对，保留规则排版`);}
+      autoTitle(id,data);
+      const src=eng==="ai"?data.ai.blocks:data.blocks;pageMarks=true;
+      html=src.map(b=>{
+        if(b.type==="page")return `<div class="pg-mark" id="wp${b.n}"><span>第 ${b.n} 页</span><button class="linkbtn" data-topdf="${b.n}">看原版</button></div>`;
+        if(b.type==="h"){const tg=b.level===1?"h2":b.level===3?"h4":"h3";return `<${tg} class="wh">${esc(b.text)}</${tg}>`;}
+        if(b.type==="eq")return `<div class="tex disp" data-tex="${esc(b.text)}"></div>`;
+        const t=eng==="ai"?esc(b.text).replace(/\$([^$\n]{1,200})\$/g,'<span class="tex" data-tex="$1"></span>'):esc(b.text);
+        return `<p class="${b.small?"wsmall":""}${b.ref?" wref":""}${b.table?" wtable":""}${b.rule&&eng==="ai"?" wrule":""}">${t}</p>`;}).join("");
+      note=eng==="ai"?`AI 精排（${esc(data.ai.model||"")}），原文用词经逐词比对${data.ai.fallback?.length?`；第 ${data.ai.fallback.join("、")} 页未通过比对，用规则排版（浅色）`:""}。<button class="linkbtn" id="redo">重新生成</button>`:"按规则自动重排，断句或标题可能出错；图表与复杂公式请点该页的“看原版”。";
+    }else if(eng==="mineru"){
+      let r=await engineCache(id,"mineru",blob);
+      if(!r){if(!SET.mineruKey&&!SET.proxy){body.innerHTML=`<div class="online-box"><b>用 MinerU 解析这篇论文</b><p class="hint">MinerU 是专门解析论文的服务，能还原公式、表格和图片。需要在 <a href="https://mineru.net/apiManage" target="_blank" rel="noopener">mineru.net</a> 申请 API Token，再填到设置里。PDF 会上传到 MinerU 的服务器进行解析。</p><div class="field-row"><a class="btn primary" href="#/settings">去设置</a></div></div>`;return;}
+        r=await mineruParse(blob,P[id]?.title||"paper",msg);idb.meta("mineru:"+id,r).catch(()=>{});}
+      html=renderMarkdown(r.md,r.images);note=`由 MinerU 解析（${new Date(r.ts).toLocaleDateString()}）。<button class="linkbtn" id="redo">重新解析</button>`;
+    }else if(eng==="arxiv"){
+      let r=await engineCache(id,"arxiv");
+      if(!r){msg("正在获取 arXiv 网页版…");r=await fetchArxivHTML(P[id].arxiv);idb.meta("arxiv:"+id,r).catch(()=>{});}
+      html=`<div class="arxiv-html">${r.html}</div>`;note=`来自 <a href="${esc(r.src)}" target="_blank" rel="noopener">arXiv 官方网页版</a>，由作者的 LaTeX 源文件生成。<button class="linkbtn" id="redo">重新获取</button>`;
     }
     if(curPaper!==id)return;
-    const p=P[id],firstH=data.blocks.find(b=>b.type==="h"&&b.level===1)||data.blocks.find(b=>b.type==="h");
-    if(p&&p.local&&!p.titleFixed&&firstH&&firstH.text.length>8&&firstH.text.length<220){p.title=firstH.text;p.titleFixed=true;store.set("imported",IMPORTED);rebuild();
-      $(".p-title")&&($(".p-title").textContent=p.title);const tab=$(".rtab.on a");if(tab){tab.textContent=shortTitle(p);tab.title=p.title;}toast("已用识别到的论文标题替换文件名");}
-    $(".page").classList.remove("has-pdf");$(".page").classList.add("web");
-    const useAI=data.ai&&SHELF[id]?.engine!=="rule";const src=useAI?data.ai.blocks:data.blocks;
-    let hi=0;const heads=[];
-    const html=src.map(b=>{
-      if(b.type==="eq")return `<div class="weq" title="公式（LaTeX）">${esc(b.text)}</div>`;
-      if(b.type==="page")return `<div class="pg-mark" id="wp${b.n}"><span>第 ${b.n} 页</span><button class="linkbtn" data-topdf="${b.n}">看原版</button></div>`;
-      if(b.type==="h"){const hid="wh"+(hi++);heads.push([hid,b.text,b.level]);return `<h${b.level===1?2:b.level===3?4:3} id="${hid}" class="wh">${esc(b.text)}</h${b.level===1?2:b.level===3?4:3}>`;}
-      return `<p class="${b.small?"wsmall":""}${b.ref?" wref":""}${b.table?" wtable":""}${b.rule&&useAI?" wrule":""}">${esc(b.text).replace(/\$([^$\n]{1,120})\$/g,'<code class="wim">$1</code>')}</p>`;}).join("");
-    const bar=useAI?`<div class="web-note ai"><b>AI 排版</b>（${esc(data.ai.model||"")}，原文用词经逐词比对）${data.ai.fallback?.length?`。第 ${data.ai.fallback.join("、")} 页未通过比对，已用规则排版（浅色显示）`:""}。<span class="grow"></span><button class="linkbtn" id="w-rule">切回规则排版</button><button class="linkbtn" id="w-redo">重新 AI 排版</button></div>`
-      :`<div class="web-note"><span>网页版由 PDF 文字按规则自动重排，断句或标题可能出错；图表与复杂公式请点该页的“看原版”。</span>${data.ai?`<button class="linkbtn" id="w-useai">切换到 AI 排版</button>`:`<button class="btn sm primary" id="w-ai">${icon("wand")}用 AI 重新排版</button>`}</div>`;
-    slot.innerHTML=`${bar}<div class="webtext">${html}</div>`;
-    const redo=async(btn)=>{if(!aiReady()){location.hash="#/settings";return;}if(!data.raw){toast("请先刷新页面再试");return;}
-      btn.disabled=true;const pages=data.raw.length;btn.textContent=`AI 排版中… 共 ${pages} 页`;
-      try{data.ai=await aiReflow(data,(d,t)=>{btn.textContent=`AI 排版中… ${d}/${t} 段`;});idb.meta("web:"+id,data).catch(()=>{});if(SHELF[id]){SHELF[id].engine="ai";saveShelf();}
-        toast(data.ai.fallback.length?`完成；${data.ai.fallback.length} 页未通过比对，已保留规则排版`:"AI 排版完成");renderWeb(blob,id);}
-      catch(e){toast("AI 排版没有成功："+e.message);btn.disabled=false;btn.textContent="重试 AI 排版";}};
-    if($("#w-ai"))$("#w-ai").onclick=e=>redo(e.currentTarget);
-    if($("#w-redo"))$("#w-redo").onclick=e=>redo(e.currentTarget);
-    if($("#w-rule"))$("#w-rule").onclick=()=>{SHELF[id].engine="rule";saveShelf();renderWeb(blob,id);};
-    if($("#w-useai"))$("#w-useai").onclick=()=>{SHELF[id].engine="ai";saveShelf();renderWeb(blob,id);};
-    $("#outline").innerHTML=heads.map(([h,t,l])=>`<li><a href="#" data-sec="${h}" class="${l===3?"lvl2":""}">${esc(t.length>60?t.slice(0,58)+"…":t)}</a></li>`).join("")||src.filter(b=>b.type==="page").map(b=>`<li><a href="#" data-sec="wp${b.n}">第 ${b.n} 页</a></li>`).join("");
+    msg("");slot.querySelector(`[data-eng="${eng}"] small`)?.remove();$(".page").classList.remove("has-pdf");$(".page").classList.add("web");
+    body.innerHTML=`<div class="web-note">${note}</div><div class="webtext eng-${eng}">${html}</div>`;
+    // 目录：用正文里的标题
+    const heads=[...body.querySelectorAll(".webtext h1,.webtext h2,.webtext h3,.webtext h4,.arxiv-html .ltx_title_section,.arxiv-html .ltx_title_subsection")].filter(h=>h.textContent.trim().length>1&&!h.closest(".ltx_title_document"));
+    heads.forEach((h,i)=>{if(!h.id)h.id="wh"+i;});
+    $("#outline").innerHTML=heads.length?heads.map(h=>{const t=h.textContent.replace(/\s+/g," ").trim();const sub=/H4|subsection/i.test(h.tagName+h.className);return `<li><a href="#" data-sec="${h.id}" class="${sub?"lvl2":""}">${esc(t.length>60?t.slice(0,58)+"…":t)}</a></li>`;}).join("")
+      :(pageMarks?[...body.querySelectorAll(".pg-mark")].map(m=>`<li><a href="#" data-sec="${m.id}">${m.querySelector("span").textContent}</a></li>`).join(""):"");
     $("#outline").querySelectorAll("[data-sec]").forEach(a=>a.onclick=e=>{e.preventDefault();$("#"+a.dataset.sec)?.scrollIntoView({behavior:"smooth",block:"start"});});
-    slot.querySelectorAll("[data-topdf]").forEach(b=>b.onclick=()=>{slot.dataset.mode="pdf";renderPdf(curBlob,id,{mode:"pdf",page:+b.dataset.topdf});});
+    body.querySelectorAll("[data-topdf]").forEach(b=>b.onclick=()=>{slot.dataset.mode="pdf";renderPdf(curBlob,id,{mode:"pdf",page:+b.dataset.topdf});});
+    if($("#redo"))$("#redo").onclick=async()=>{if(eng==="ai"){const d=await engineCache(id,"rule",blob);if(d){delete d.ai;await idb.meta("web:"+id,d);}}else await idb.meta(eng+":"+id,null);renderWeb(blob,id,eng);};
+    renderMath(body);
     applyHighlights(id);
-  }catch(e){slot.innerHTML=`<p class="note-pdf">转换失败：${esc(e.message)}。<button class="linkbtn" id="backpdf">改用原版</button></p>`;$("#backpdf").onclick=()=>renderPdf(blob,id,{mode:"pdf"});}
+  }catch(e){msg("");body.innerHTML=`<p class="note-pdf">${esc(ENGINES[eng])}没有成功：${esc(e.message)}</p>`+(blob&&eng!=="rule"?`<p><button class="btn sm" id="torule">改用规则排版</button></p>`:"");
+    if($("#torule"))$("#torule").onclick=()=>renderWeb(blob,id,"rule");}
+}
+function autoTitle(id,data){
+  const p=P[id],firstH=data.blocks.find(b=>b.type==="h"&&b.level===1)||data.blocks.find(b=>b.type==="h");
+  if(p&&p.local&&!p.titleFixed&&firstH&&firstH.text.length>8&&firstH.text.length<220){p.title=firstH.text;p.titleFixed=true;store.set("imported",IMPORTED);rebuild();
+    $(".p-title")&&($(".p-title").textContent=p.title);const tab=$(".rtab.on a");if(tab){tab.textContent=shortTitle(p);tab.title=p.title;}toast("已用识别到的论文标题替换文件名");}
 }
 function setTab(tab){
   const rn=$("#rnotes");if(!rn)return;rn.dataset.tab=tab;
@@ -1224,6 +1253,10 @@ async function viewSettings(){
       <div class="field"><label for="s-model">模型 <span class="hint" style="display:inline">（DeepSeek 推荐 deepseek-flash：快、便宜）</span></label><input id="s-model" list="models" value="${esc(SET.aiModel)}"><datalist id="models"></datalist></div>
       <div class="field-row"><button class="btn" id="t-ai">获取模型列表并测试</button><span class="hint" id="m-ai"></span></div>
     </section>
+    <section class="set-sec"><h2>MinerU 论文解析（可选）</h2>
+      <p class="hint">网页版的“MinerU”排版来源：专门解析学术论文，能还原公式、表格和图片。在 <a href="https://mineru.net/apiManage" target="_blank" rel="noopener">mineru.net</a> 登录后申请 API Token。使用时 PDF 会上传到 MinerU 的服务器。浏览器直连可能被跨域拦截，届时需要部署代理。</p>
+      <div class="field"><label for="s-mineru">MinerU API Token</label><input id="s-mineru" type="password" autocomplete="off" value="${esc(SET.mineruKey||"")}" placeholder="粘贴 Token"></div>
+    </section>
     <section class="set-sec"><h2>本地文件夹 <span class="tag on">推荐</span></h2>
       <p class="hint">连接电脑上的一个文件夹后，导入或保存的 PDF 会同时写进 <code>文件夹/creading/</code>，书架、笔记、写作也会自动备份成 <code>creading-data.json</code>。这些是普通文件，可以用任何软件打开，也可以放进网盘同步。</p>
       <div id="fsbox">${fsx.supported()?`<p class="hint">读取中…</p>`:`<p class="hint err">当前浏览器不支持（需要电脑上的 Chrome 或 Edge）。可以用下面的“导出备份”手动保存。</p>`}</div>
@@ -1251,7 +1284,7 @@ async function viewSettings(){
   $("#dview").onclick=e=>{const b=e.target.closest("[data-dv]");if(b){SET.defaultView=b.dataset.dv;saveSet();viewSettings();}};
   $("#ui-reset").onclick=()=>{Object.assign(UI,{nav:216,navC:false,outline:220,outlineC:false,notes:360,notesC:false,detail:300,detailC:false});applyUI();saveUI();toast("已恢复默认栏宽");};
   const bind=(id,key)=>{$(id).onchange=()=>{SET[key]=$(id).value.trim();saveSet();counts();};};
-  bind("#s-oakey","oaKey");bind("#s-mail","oaMail");bind("#s-base","aiBase");bind("#s-key","aiKey");bind("#s-model","aiModel");bind("#s-proxy","proxy");
+  bind("#s-oakey","oaKey");bind("#s-mail","oaMail");bind("#s-base","aiBase");bind("#s-key","aiKey");bind("#s-model","aiModel");bind("#s-proxy","proxy");bind("#s-mineru","mineruKey");
   $("#s-preset").onchange=e=>{SET.aiPreset=e.target.value;const p=PRESETS[SET.aiPreset];if(p.base){SET.aiBase=p.base;SET.aiModel=p.model;}saveSet();viewSettings();};
   $("#t-oa").onclick=async()=>{const m=$("#m-oa");m.textContent="测试中…";m.className="hint";
     try{const j=await oa("works",{search:"market for lemons",per_page:1,select:"id,display_name"});m.textContent="连接正常 ✓ 示例结果："+(j.results?.[0]?.display_name||"无");m.className="hint ok";}catch(e){m.textContent=e.message;m.className="hint err";}};

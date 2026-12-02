@@ -12,6 +12,7 @@
  *   /crossref/*  → https://api.crossref.org
  *   /s2/*        → https://api.semanticscholar.org（可选 S2_KEY）
  *   /epmc/*      → https://www.ebi.ac.uk
+ *   /pdf?url=…   → 读取开放获取 PDF（让“在线阅读”能划词翻译），仅限 https，最大 60MB
  *
  * 需要在 Worker 的 Settings → Variables 中设置：
  *   AI_KEY           （Secret）DeepSeek 或其他 OpenAI 兼容服务的 Key
@@ -42,6 +43,17 @@ export default {
     let target, headers = new Headers();
     headers.set("Content-Type", request.headers.get("Content-Type") || "application/json");
 
+    if (url.pathname === "/pdf") {
+      const src = url.searchParams.get("url") || "";
+      let u; try { u = new URL(src); } catch (e) { return new Response("Bad url", { status: 400, headers: cors }); }
+      if (u.protocol !== "https:") return new Response("Only https", { status: 400, headers: cors });
+      const up = await fetch(u, { headers: { "User-Agent": "creading-proxy" }, redirect: "follow" });
+      const len = +(up.headers.get("content-length") || 0);
+      if (len > 60 * 1024 * 1024) return new Response("Too large", { status: 413, headers: cors });
+      const ct = up.headers.get("content-type") || "";
+      if (!up.ok || !/pdf|octet-stream/i.test(ct)) return new Response("Not a PDF", { status: 415, headers: cors });
+      return new Response(up.body, { status: 200, headers: { ...cors, "Content-Type": "application/pdf" } });
+    }
     if (url.pathname.startsWith("/ai/")) {
       const base = (env.AI_BASE || "https://api.deepseek.com").replace(/\/$/, "");
       target = new URL(base + url.pathname.slice(3) + url.search);

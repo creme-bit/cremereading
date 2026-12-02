@@ -257,7 +257,7 @@ function toastUndo(msg,undo){const t=$("#toast");t.innerHTML=`${esc(msg)} <butto
   $("#undo").onclick=()=>{undo();t.classList.remove("on")};toastT=setTimeout(()=>t.classList.remove("on"),5000);}
 
 /* ================= 视图：阅览 ================= */
-let curPaper=SET.lastRead&&P[SET.lastRead]?SET.lastRead:"akerlof1970",pendingQuote=null;
+let curPaper=SET.lastRead&&P[SET.lastRead]?SET.lastRead:null,pendingQuote=null;
 const aiHist={};let aiCtrl=null;
 function paperContext(id){
   const p=P[id],page=$("#page");let text=page?page.innerText:"";text=text.replace(/\n{3,}/g,"\n\n").slice(0,14000);
@@ -311,7 +311,9 @@ async function viewRead(id){
       <article class="page" id="page">
         <h1 class="p-title">${esc(p.title)}</h1>
         <div class="p-auth">${esc(p.authors)}<br><span class="mono">${venueYear(p)}</span></div>
-        ${body?body.html:`<p class="abs"><b>摘要。</b>${esc(p.sum)}</p><div id="pdfslot"><p class="note-pdf">这篇论文还没有本地 PDF。点上方“导入 PDF”选择文件后，就可以在这里阅读、划词翻译、高亮和提问${pdfUrl(p)?`；也可以先<a href="${esc(pdfUrl(p))}" target="_blank" rel="noopener">下载开放获取版本</a>再导入`:""}。</p></div>`}
+        ${body?body.html:`<p class="abs"><b>摘要。</b>${esc(p.sum)}</p><div id="pdfslot">${pdfUrl(p)?`<div class="online-box"><b>这篇论文有开放获取全文</b><p class="hint">可以不下载，直接在这里阅读，划词翻译、高亮和提问照常可用。</p>
+          <div class="field-row"><button class="btn primary" id="readonline">${icon("book")}在线阅读</button><label class="wz-check small"><input type="checkbox" id="savecopy"> 同时保存到本地</label><a class="linkbtn" href="${esc(pdfUrl(p))}" target="_blank" rel="noopener">在新标签页打开原文</a></div><p class="hint" id="onlinemsg"></p></div>`
+        :`<p class="note-pdf">这篇论文没有找到开放获取全文。点上方“导入 PDF”选择你已有的文件，就能在这里阅读、划词翻译和批注；也可以用右侧“其他来源”去知网、Google 学术等处查找。</p>`}</div>`}
       </article>
     </div>
     <aside class="r-notes" id="rnotes" aria-label="笔记、想法、AI 助读与上下游">${rz("notes",-1,260,620,"右侧栏宽度")}
@@ -351,7 +353,16 @@ async function viewRead(id){
   const st=$("#stage");st.onscroll=()=>{const pg=Math.round(100*st.scrollTop/Math.max(1,st.scrollHeight-st.clientHeight));if(SHELF[id]&&pg>SHELF[id].pg){SHELF[id].pg=pg;clearTimeout(st._t);st._t=setTimeout(saveShelf,600);}
     let cur=null;st.querySelectorAll(".page h2,.page h3,.pdfpage").forEach(h=>{if(h.getBoundingClientRect().top<160)cur=h.id;});
     v.querySelectorAll("[data-sec]").forEach(a=>a.classList.toggle("on",a.dataset.sec===cur));};
-  if(!body){const blob=await idb.get(id);if(blob&&curPaper===id)renderPdf(blob,id);}
+  if($("#readonline"))$("#readonline").onclick=()=>readOnline(id);
+  if(!body){let blob=await idb.get(id);if(!blob){blob=await fsx.findPdf(id);if(blob)$("#onlinemsg")&&($("#onlinemsg").textContent="从本地文件夹读取");}if(blob&&curPaper===id)renderPdf(blob,id);}
+}
+async function readOnline(id){
+  const p=P[id],url=pdfUrl(p),msg=$("#onlinemsg"),btn=$("#readonline"),save=$("#savecopy")?.checked;
+  btn.disabled=true;btn.textContent="正在获取全文…";
+  const got=await fetchPdf(url);if(curPaper!==id)return;
+  if(got){if(save){await idb.put(id,got.blob);fsx.savePdf(id,got.blob);askPersist();SHELF[id].dl=true;saveShelf();toast("已保存到本地");}
+    renderPdf(got.blob,id);return;}
+  $("#pdfslot").innerHTML=`<p class="note-pdf">原文网站不允许网页直接读取，下面用浏览器自带的阅读器显示：可以正常阅读，但划词翻译、高亮和 AI 读取全文不可用。部署代理（设置页）后可以完整使用。<a href="${esc(url)}" target="_blank" rel="noopener">在新标签页打开</a></p><iframe class="pdfframe" src="${esc(url)}" title="${esc(p.title)} 全文"></iframe>`;
 }
 async function renderPdf(blob,id){
   const slot=$("#pdfslot");if(!slot)return;slot.innerHTML=`<p class="note-pdf">正在载入 PDF…</p>`;
@@ -507,6 +518,13 @@ function viewHub(){
   const want=all.filter(k=>SHELF[k].st==="todo").sort((a,b)=>(SHELF[b].added||0)-(SHELF[a].added||0));
   if(!exploreSet)exploreSet=exploreSample(3);
   const last=recent[0]&&P[recent[0]];
+  if(!all.length){$("#view").innerHTML=`<div class="toolbar"><div><h1 class="h1">阅览台</h1><p class="sub">这里会显示继续阅读、想看、自由探索和 AI 推荐。</p></div></div>
+    <div class="starter">
+      <a class="st-card" href="#/welcome">${icon("compass")}<b>回答几个问题，生成入门书架</b><span>AI 归纳你的学科和子方向，再从 OpenAlex 找各方向的高被引论文。</span></a>
+      <a class="st-card" href="#/search">${icon("search")}<b>检索并导入论文</b><span>在 OpenAlex、Crossref、Semantic Scholar 等数据库中搜索，一键放进书架。</span></a>
+      <a class="st-card" href="#/shelf">${icon("up")}<b>导入本地 PDF 或 DOI</b><span>已有的 PDF 直接拖进来；有 DOI 的会自动补全信息和引用关系。</span></a>
+      <a class="st-card" href="#/write">${icon("write")}<b>先写点想法</b><span>写作栏可以记录研究点子、写文稿，或导入你自己的文章。</span></a>
+    </div>`;return;}
   $("#view").innerHTML=`
   <div class="toolbar"><div><h1 class="h1">阅览台</h1><p class="sub">从这里继续读、挑下一篇，或者沿着引用网络随便走走。打开的论文会以标签页形式留在阅读器顶部，随时可以关闭。</p></div>
     <div class="tb-acts"><a class="btn ghost" href="#/welcome" title="回答几个问题，重新生成入门书架">${icon("compass")}研究方向：${fieldName()}</a><a class="btn" href="#/search">${icon("search")}找新论文</a></div></div>
@@ -519,7 +537,7 @@ function viewHub(){
       ${want.length?`<div class="hlist">${want.slice(0,6).map(k=>`<a class="hrow" href="#/read/${esc(k)}"><span class="hr-t">${esc(P[k].title)}</span><span class="small-m">${esc(P[k].authors.split(",")[0].split(" ").pop())} ${yr(P[k])}${SCORES[k]?` · AI ${SCORES[k].overall.toFixed(1)}`:""}</span></a>`).join("")}</div>`:`<p class="hint">在任何论文卡片上点“想看”，就会出现在这里。</p>`}</section>
     <section class="hsec wide"><h2 class="section-label">自由探索<span class="hs-acts"><button class="linkbtn" id="reroll">换一批</button>${SET.oaKey||SET.proxy?`<button class="linkbtn" id="exonline">在线发现</button>`:""}</span></h2>
       <p class="hint">从你的书架出发，沿引用网络走一步，随机遇见几篇还没读过的论文。</p>
-      <div class="hgrid">${exploreSet.map(x=>hubCard(x.p,x.via?`<p class="why">${x.dir==="up"?"被":"引用了"}你书架里的《${esc(shortTitle(P[x.via]))}》${x.dir==="up"?"引用":""}</p>`:`<p class="why">来自知识库</p>`,"ex")).join("")}</div>
+      ${exploreSet.length?"":`<p class="hint">书架里的论文还没有已知的引用邻居。用 DOI 或 OpenAlex 导入的论文会带来引用关系。</p>`}<div class="hgrid">${exploreSet.map(x=>hubCard(x.p,x.via?`<p class="why">${x.dir==="up"?"被":"引用了"}你书架里的《${esc(shortTitle(P[x.via]))}》${x.dir==="up"?"引用":""}</p>`:`<p class="why">来自知识库</p>`,"ex")).join("")}</div>
       <div id="exres"></div></section>
     <section class="hsec wide"><h2 class="section-label">AI 推荐<span class="hs-acts"><button class="linkbtn" id="airec">${AIREC?"重新生成":"生成推荐"}</button></span></h2>
       <div id="airecbox">${aiRecHTML()}</div></section>
@@ -562,7 +580,7 @@ function viewWelcome(){
     <div class="wz-q"><label for="wz-want"><b>具体想学什么？</b> <span class="small-m">越具体越好，中英文都可以</span></label><textarea id="wz-want" rows="3" placeholder="例如：平台经济里的反垄断问题，尤其是数据和网络效应怎么影响竞争">${esc(a.want)}</textarea></div>
     <div class="wz-q"><label for="wz-base"><b>已有基础</b> <span class="small-m">（可选）读过的书、上过的课、会的方法</span></label><textarea id="wz-base" rows="2" placeholder="例如：学过中级微观和计量，读过《产业组织理论》">${esc(a.base)}</textarea></div>
     <div class="wz-q"><b>主要目标</b><div class="filters">${chips(GOALS,"goal")}</div></div>
-    <div class="wz-nav"><button class="btn ghost" id="wz-skip">跳过，先用示例库看看</button><button class="btn primary" id="wz-next">下一步</button></div>
+    <div class="wz-nav"><button class="btn ghost" id="wz-skip">跳过，自己检索导入</button><button class="btn primary" id="wz-next">下一步</button></div>
   </section>`:""}
   ${st===2?`<section class="wz-card">
     <h1 class="h1">连接两个服务</h1><p class="sub">AI 负责理解你的兴趣；OpenAlex 负责找真实存在的论文（不会让 AI 编书单）。Key 只保存在这台设备的浏览器里，两个都可以稍后再填。</p>
@@ -590,7 +608,7 @@ function viewWelcome(){
   ${st===4?`<section class="wz-card">
     <h1 class="h1">生成你的入门书架</h1>
     <p class="sub">方向：<b>${esc(fieldName())}</b>。将为 ${WZ.res.subfields.filter(x=>x.on).length} 个子方向各找 3 篇高被引论文，放进“想看”。</p>
-    <label class="wz-check"><input type="checkbox" id="wz-keep" ${WZ.keepSeed?"checked":""}> 保留经济学示例库（27 篇经典与示例笔记）</label>
+    <label class="wz-check"><input type="checkbox" id="wz-keep" ${WZ.keepSeed?"checked":""}> 同时载入经济学示例库（27 篇演示用经典与示例笔记）</label>
     ${SET.oaKey||SET.proxy?"":`<p class="hint err">还没有 OpenAlex Key，无法自动找论文。会先建好专题，你可以稍后在检索中导入；或<button class="linkbtn" id="wz-back2">返回填写</button>。</p>`}
     <div id="wz-log" class="wz-log"></div>
     <div class="wz-nav"><button class="btn ghost" id="wz-back">上一步</button><button class="btn primary" id="wz-go">${SET.oaKey||SET.proxy?"生成书架":"完成设置"}</button></div>
@@ -619,7 +637,7 @@ function bindWelcome(){
       if(!WZ.res){const f=FIELDS.find(x=>x.zh===a.picked)||FIELDS[0];const parts=(a.want||f.en).split(/[,，、;；\n]/).map(x=>x.trim()).filter(Boolean).slice(0,4);
         WZ.res={field:f.id,summary:a.want?`你想了解：${a.want}`:`方向：${f.zh}`,level:"",advice:"",subfields:parts.map(x=>({name:x.slice(0,12),query:/[一-鿿]/.test(x)?f.en:x,why:/[一-鿿]/.test(x)?"中文关键词在 OpenAlex 检索效果较差，建议改成英文":"",on:true}))};}
       viewWelcome();return;}
-    if(WZ.step===3){SET.field=WZ.res.field;saveSet();if(WZ.keepSeed===null)WZ.keepSeed=WZ.res.field===20;WZ.step=4;viewWelcome();}
+    if(WZ.step===3){SET.field=WZ.res.field;saveSet();if(WZ.keepSeed===null)WZ.keepSeed=false;WZ.step=4;viewWelcome();}
   };
   if($("#wz-keep"))$("#wz-keep").onchange=e=>{WZ.keepSeed=e.target.checked;};
   if($("#wz-go"))$("#wz-go").onclick=async e=>{const b=e.currentTarget;b.disabled=true;
@@ -815,6 +833,7 @@ function buildGraph(){
     links=gdata.links.map(l=>Object.assign(l,{w:l.co*2+l.cite,kind:l.co?"co":"cite"}));
   }
   const W=box.clientWidth,H=box.clientHeight;box.querySelector("svg")?.remove();$("#gload")?.remove();
+  if(!nodes.length){box.insertAdjacentHTML("afterbegin",`<div class="empty" id="gload"><h4>这里还没有节点</h4><p>${Object.keys(SHELF).length?"切换到更大的视野，或导入更多带引用关系的论文。":"先往书架里放几篇论文。"}</p><a class="btn primary" href="${Object.keys(SHELF).length?"#/search":"#/welcome"}">${Object.keys(SHELF).length?"检索论文":"生成入门书架"}</a></div>`);$("#glegend").innerHTML="";$("#dbody").innerHTML="";return;}
   const svg=d3.select(box).insert("svg",":first-child").attr("class","gsvg mode-"+G.mode).attr("width",W).attr("height",H).attr("role","img").attr("aria-label",`关系网：${nodes.length} 个节点，${links.length} 条连线`);
   svg.append("defs").html(`<marker id="arr" viewBox="0 0 10 10" refX="10" refY="5" markerWidth="5" markerHeight="5" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="var(--line-strong)"/></marker>`);
   const root=svg.append("g");
@@ -909,7 +928,7 @@ function viewNotes(pid){
       ${Object.keys(byPaper).length?Object.entries(byPaper).map(([k,ns])=>`
         <section class="n-group">${sel==="all"?`<h3><a href="#/notes/${esc(k)}">${esc(P[k].title)}</a></h3><div class="gm mono">${yr(P[k])} · ${ns.length} 条</div>`:""}
         ${ns.map(n=>noteHTML(n,false)).join("")}</section>`).join("")
-      :`<div class="empty"><h4>这里还没有笔记</h4><p>打开任意论文，划词即可开始记录。</p><a class="btn primary" href="#/read/${esc(curPaper)}">去阅读</a></div>`}
+      :`<div class="empty"><h4>这里还没有笔记</h4><p>打开任意论文，划词即可开始记录。</p><a class="btn primary" href="${curPaper?"#/read/"+esc(curPaper):"#/read"}">去阅读</a></div>`}
     </div>
   </div>`;
   $("#ntags").onclick=e=>{const b=e.target.closest("[data-t]");if(b){noteTag=b.dataset.t;viewNotes(pid);}};
@@ -1051,13 +1070,21 @@ async function viewSettings(){
       <div class="field"><label for="s-model">模型 <span class="hint" style="display:inline">（DeepSeek 推荐 deepseek-flash：快、便宜）</span></label><input id="s-model" list="models" value="${esc(SET.aiModel)}"><datalist id="models"></datalist></div>
       <div class="field-row"><button class="btn" id="t-ai">获取模型列表并测试</button><span class="hint" id="m-ai"></span></div>
     </section>
-    <section class="set-sec"><h2>本地 PDF</h2>
-      <p class="hint">导入的 PDF 保存在<b>这个浏览器的 IndexedDB</b>（浏览器内置数据库）里，不会上传到任何服务器，也不在 GitHub 上。换浏览器或清除网站数据会丢失，建议同时保留原文件。</p>
+    <section class="set-sec"><h2>本地文件夹 <span class="tag on">推荐</span></h2>
+      <p class="hint">连接电脑上的一个文件夹后，导入或保存的 PDF 会同时写进 <code>文件夹/creading/</code>，书架、笔记、写作也会自动备份成 <code>creading-data.json</code>。这些是普通文件，可以用任何软件打开，也可以放进网盘同步。</p>
+      <div id="fsbox">${fsx.supported()?`<p class="hint">读取中…</p>`:`<p class="hint err">当前浏览器不支持（需要电脑上的 Chrome 或 Edge）。可以用下面的“导出备份”手动保存。</p>`}</div>
+    </section>
+    <section class="set-sec"><h2>浏览器内的 PDF</h2>
+      <p class="hint">PDF 同时保存在浏览器的 IndexedDB 数据库里，以便快速打开。它其实也在你的电脑硬盘上（浏览器的资料目录里），但只有本网站在这个浏览器里能读取：不是能双击打开的文件，换浏览器看不到，清除网站数据会一起删掉。想要看得见、能备份的普通文件，请连接上面的本地文件夹。</p>
       <div id="pdfs" class="pdfs"><p class="hint">读取中…</p></div>
     </section>
     <section class="set-sec"><h2>代理（可选）</h2>
       <p class="hint">arXiv 检索必须经过代理。如果浏览器拦截了跨域请求，或你不想在浏览器里保存 Key，可以部署仓库中的 <code>worker/proxy.js</code> 到 Cloudflare Workers（免费），把 Key 存在 Worker 里，然后在这里填写 Worker 地址。填写后，上面的 Key 不会再被使用。</p>
       <div class="field"><label for="s-proxy">代理地址</label><input id="s-proxy" value="${esc(SET.proxy)}" placeholder="https://creading-proxy.你的子域.workers.dev"></div>
+    </section>
+    <section class="set-sec"><h2>示例库</h2>
+      <p class="hint">27 篇经济学经典与示例笔记，用来体验脉络、关系网等功能。它们是演示数据：引用数为近似值，引用关系为示意。</p>
+      <div class="field-row"><button class="btn" id="seedtoggle">${SET.seedOff?"载入示例库":"移除示例库"}</button><span class="hint">移除时不会影响你自己导入的论文和写的笔记。</span></div>
     </section>
     <section class="set-sec"><h2>数据备份</h2>
       <p class="hint">书架、笔记、专题、写作、AI 评分都在这台设备的浏览器里。换设备前请先导出备份（PDF 需单独导出）。</p>
@@ -1086,15 +1113,29 @@ async function viewSettings(){
     catch(err){$("#m-data").textContent="导入失败："+err.message;}};
   $("#b-clear").onclick=e=>{const b=e.currentTarget;if(b.dataset.confirm!=="1"){b.dataset.confirm="1";b.textContent="再点一次确认清除（不可撤销）";setTimeout(()=>{b.dataset.confirm="";b.textContent="清除本地数据"},4000);return;}
     ["imported","cache","shelf","cols","notes","ideas","scores"].forEach(k=>{try{localStorage.removeItem("wenmai."+k)}catch(e){}});location.reload();};
+  $("#seedtoggle").onclick=()=>{setSeedData(SET.seedOff);TABS=(SET.tabs||[]).filter(k=>P[k]);curPaper=SET.lastRead&&P[SET.lastRead]?SET.lastRead:null;counts();toast(SET.seedOff?"已移除示例库":"已载入示例库");viewSettings();};
+  // 本地文件夹
+  if(fsx.supported()){const fb=$("#fsbox");const granted=await fsx.ok(false);
+    fb.innerHTML=fsx.handle?`<p class="hint ${granted?"ok":""}">已连接文件夹：<b>${esc(fsx.name)}</b>${granted?" ✓ 自动保存中":"（浏览器重启后需要重新授权）"}</p>
+      <div class="field-row">${granted?`<button class="btn" id="fs-now">${icon("down")}立即备份</button><button class="btn" id="fs-all">把浏览器中的 PDF 全部写入文件夹</button>`:`<button class="btn primary" id="fs-grant">重新授权</button>`}<button class="btn ghost" id="fs-pick">换一个文件夹</button><button class="btn ghost danger" id="fs-forget">断开</button></div>`
+      :`<div class="field-row"><button class="btn primary" id="fs-pick">${icon("up")}选择文件夹</button><span class="hint">建议新建一个专用文件夹，例如“文档/论文库”。</span></div>`;
+    const re=()=>viewSettings();
+    if($("#fs-pick"))$("#fs-pick").onclick=async()=>{try{await fsx.pick();toast("已连接文件夹，并写入了一份备份");re();}catch(e){if(e.name!=="AbortError")toast(e.message);}};
+    if($("#fs-grant"))$("#fs-grant").onclick=async()=>{if(await fsx.ok(true)){await fsx.backup();toast("已授权");}re();};
+    if($("#fs-forget"))$("#fs-forget").onclick=async()=>{await fsx.forget();toast("已断开，文件夹里的文件不会被删除");re();};
+    if($("#fs-now"))$("#fs-now").onclick=async()=>{await fsx.backup();toast("已备份到文件夹");};
+    if($("#fs-all"))$("#fs-all").onclick=async e=>{const b=e.currentTarget;const ks=await idb.keys();for(let i=0;i<ks.length;i++){b.textContent=`写入中 ${i+1}/${ks.length}…`;const bl=await idb.get(ks[i]);if(bl)await fsx.savePdf(ks[i],bl);}b.textContent="已全部写入 ✓";};
+  }
   // 本地 PDF 列表
   const keys=await idb.keys();const box=$("#pdfs");if(!box)return;
-  let est="";try{const q=await navigator.storage?.estimate?.();if(q)est=`本站已用 ${(q.usage/1048576).toFixed(1)} MB，浏览器允许约 ${(q.quota/1073741824).toFixed(1)} GB。`;}catch(e){}
+  let est="";try{const q=await navigator.storage?.estimate?.();const per=await navigator.storage?.persisted?.();if(q)est=`本站已用 ${(q.usage/1048576).toFixed(1)} MB，浏览器允许约 ${(q.quota/1073741824).toFixed(1)} GB。${per?"已开启持久存储，浏览器不会自动清理。":"尚未开启持久存储，空间紧张时浏览器可能清理。"}`;}catch(e){}
   if(!keys.length){box.innerHTML=`<p class="hint">还没有导入 PDF。${est}</p>`;return;}
   const rows=await Promise.all(keys.map(async k=>{const b=await idb.get(k);return {k,size:b?b.size:0,name:P[k]?.title||b?.name||k};}));
   box.innerHTML=`<p class="hint">${rows.length} 个文件，共 ${(rows.reduce((a,r)=>a+r.size,0)/1048576).toFixed(1)} MB。${est}</p><ul class="pdflist">${rows.map(r=>`<li><span>${esc(r.name)}</span><span class="mono small-m">${(r.size/1048576).toFixed(1)} MB</span><a class="linkbtn" href="#/read/${esc(r.k)}">打开</a><button class="linkbtn" data-pexp="${esc(r.k)}">导出</button><button class="linkbtn danger" data-pdel="${esc(r.k)}">删除</button></li>`).join("")}</ul>`;
   box.querySelectorAll("[data-pexp]").forEach(b=>b.onclick=async()=>{const bl=await idb.get(b.dataset.pexp);if(bl)download((P[b.dataset.pexp]?.title||"paper").slice(0,80)+".pdf",bl);});
   box.querySelectorAll("[data-pdel]").forEach(b=>b.onclick=async()=>{if(b.dataset.c!=="1"){b.dataset.c="1";b.textContent="确认删除？";return;}await idb.del(b.dataset.pdel);if(SHELF[b.dataset.pdel]){SHELF[b.dataset.pdel].dl=false;saveShelf();}viewSettings();});
 }
+function emptyLib(where){$("#view").innerHTML=`<div class="empty big-empty"><h4>书架还是空的</h4><p>${where}需要先有论文。可以回答几个问题让 creading 生成入门书架，或者直接去检索导入。</p><div class="empty-acts"><a class="btn primary" href="#/welcome">${icon("compass")}生成入门书架</a><a class="btn" href="#/search">${icon("search")}检索论文</a><a class="btn ghost" href="#/shelf">导入 PDF</a></div></div>`;}
 function notFound(){$("#view").innerHTML=`<div class="empty"><h4>找不到这篇论文</h4><p>链接可能已失效，或这篇论文已被移出知识库。</p><a class="btn primary" href="#/search">返回检索</a></div>`;}
 
 /* ================= 路由 ================= */
@@ -1106,7 +1147,7 @@ function route(){
   if(v==="search")viewSearch(arg);
   else if(v==="shelf")viewShelf();
   else if(v==="read")arg?viewRead(arg):viewHub();
-  else if(v==="lineage"){const dft=arg||(P.grossman1986?"grossman1986":curPaper&&P[curPaper]?curPaper:Object.keys(SHELF).find(k=>P[k]));dft?viewLineage(dft):notFound();}
+  else if(v==="lineage"){const dft=arg||(curPaper&&P[curPaper]?curPaper:Object.keys(SHELF).find(k=>P[k]));dft?viewLineage(dft):emptyLib("脉络");}
   else if(v==="welcome")viewWelcome();
   else if(v==="graph")viewGraph();
   else if(v==="notes")viewNotes(arg);

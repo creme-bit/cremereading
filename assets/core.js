@@ -3,9 +3,9 @@
 /* ================= 存储与设置 ================= */
 const store={
   get(k,d){try{const v=localStorage.getItem("wenmai."+k);return v?JSON.parse(v):d}catch(e){return d}},
-  set(k,v){try{localStorage.setItem("wenmai."+k,JSON.stringify(v));return true}catch(e){toast("浏览器存储已满或不可用，本次修改未保存");return false}}
+  set(k,v){try{localStorage.setItem("wenmai."+k,JSON.stringify(v));if(["imported","shelf","cols","notes","ideas","scores"].includes(k)&&window.fsx)fsx.backupSoon();return true}catch(e){toast("浏览器存储已满或不可用，本次修改未保存");return false}}
 };
-const DEFAULT_SET={theme:"library",oaKey:"",oaMail:"",aiPreset:"deepseek",aiBase:"https://api.deepseek.com",aiKey:"",aiModel:"deepseek-flash",proxy:"",srcs:"openalex",econ:true,field:20,seedOff:false,ui:{},linHist:[],v:4};
+const DEFAULT_SET={theme:"library",oaKey:"",oaMail:"",aiPreset:"deepseek",aiBase:"https://api.deepseek.com",aiKey:"",aiModel:"deepseek-flash",proxy:"",srcs:"openalex",econ:true,field:20,seedOff:true,ui:{},linHist:[],v:5};
 const STORED_SET=store.get("settings",{});
 const SET=Object.assign({},DEFAULT_SET,STORED_SET);
 const saveSet=()=>store.set("settings",SET);
@@ -53,10 +53,10 @@ const withTs=a=>a.map(x=>x.ts?x:Object.assign({},x,{ts:now+(x.d||0)*DAY}));
 const SEED_NOTES=withTs(SEEDDATA.notes), SEED_SHELF=SEEDDATA.shelf, SEED_COLS=SEEDDATA.cols, SEED_IDEAS=withTs(SEEDDATA.ideas);
 let IMPORTED = store.get("imported",[]);   // 用户导入的论文（在书架中）
 let CACHE    = store.get("cache",[]);      // 在线展开时缓存的上下游论文（不在书架）
-let SHELF    = store.get("shelf",SEED_SHELF);
-let COLS     = store.get("cols",SEED_COLS);
-let NOTES    = store.get("notes",SEED_NOTES);
-let IDEAS    = store.get("ideas",SEED_IDEAS);
+let SHELF    = store.get("shelf",{});
+let COLS     = store.get("cols",[]);
+let NOTES    = store.get("notes",[]);
+let IDEAS    = store.get("ideas",[]);
 let SCORES   = store.get("scores",{});
 /* v4 迁移：示例库从 Transformer 换为经济学；只移除旧示例数据，保留用户自己的内容 */
 if((STORED_SET.v||0)<4&&STORED_SET.v){
@@ -68,7 +68,7 @@ if((STORED_SET.v||0)<4&&STORED_SET.v){
   NOTES=NOTES.concat(SEED_NOTES.filter(n=>!NOTES.some(m=>m.id===n.id)));
   store.set("shelf",SHELF);store.set("notes",NOTES);store.set("cols",COLS);
 }
-if((STORED_SET.v||0)<4){SET.v=4;saveSet();}
+
 NOTES.forEach(n=>{if(!n.ts)n.ts=now});
 const saveIdeas=()=>{store.set("ideas",IDEAS);counts()};
 const saveScores=()=>store.set("scores",SCORES);
@@ -278,7 +278,9 @@ function outLinks(p,compact){
 
 /* ================= IndexedDB：本地 PDF ================= */
 const idb={db:null,
-  open(){return this.db||(this.db=new Promise((ok,no)=>{const r=indexedDB.open("wenmai",1);r.onupgradeneeded=()=>r.result.createObjectStore("pdfs");r.onsuccess=()=>ok(r.result);r.onerror=()=>no(r.error)}))},
+  open(){return this.db||(this.db=new Promise((ok,no)=>{const r=indexedDB.open("wenmai",2);r.onupgradeneeded=()=>{const d=r.result;if(!d.objectStoreNames.contains("pdfs"))d.createObjectStore("pdfs");if(!d.objectStoreNames.contains("meta"))d.createObjectStore("meta");};r.onsuccess=()=>ok(r.result);r.onerror=()=>no(r.error)}))},
+  async meta(k,v){const db=await this.open();return new Promise((ok,no)=>{const t=db.transaction("meta",v===undefined?"readonly":"readwrite");const st=t.objectStore("meta");
+    if(v===undefined){const q=st.get(k);q.onsuccess=()=>ok(q.result||null);q.onerror=()=>ok(null);}else{v===null?st.delete(k):st.put(v,k);t.oncomplete=()=>ok(v);t.onerror=()=>no(t.error);}})},
   async put(k,v){const db=await this.open();return new Promise((ok,no)=>{const t=db.transaction("pdfs","readwrite");t.objectStore("pdfs").put(v,k);t.oncomplete=ok;t.onerror=()=>no(t.error)})},
   async keys(){try{const db=await this.open();return await new Promise(ok=>{const q=db.transaction("pdfs").objectStore("pdfs").getAllKeys();q.onsuccess=()=>ok(q.result||[]);q.onerror=()=>ok([])})}catch(e){return []}},
   async del(k){const db=await this.open();return new Promise((ok,no)=>{const t=db.transaction("pdfs","readwrite");t.objectStore("pdfs").delete(k);t.oncomplete=ok;t.onerror=()=>no(t.error)})},
@@ -291,7 +293,7 @@ async function importLocalPdf(file,attachTo,mine){
     id="local-"+Date.now().toString(36);
     importPaper({id,local:true,mine:!!mine,title:file.name.replace(/\.pdf$/i,""),authors:mine?"我":"本地导入",year:mine?new Date().getFullYear():null,venue:mine?"我的文章":"本地 PDF",cites:null,tags:[mine?"我的文章":"本地"],refs:[],sum:mine?"我自己的文章。可以在阅览页让 AI 帮你找问题、提建议。":"本地导入的 PDF。可在阅览页让 AI 生成摘要，或用 DOI 关联到 OpenAlex 补全信息。"},"reading");
   }
-  await idb.put(id,file); SHELF[id]=Object.assign(SHELF[id]||{st:"reading",pg:0,cols:[]},{dl:true}); saveShelf();
+  await idb.put(id,file); fsx.savePdf(id,file); askPersist(); SHELF[id]=Object.assign(SHELF[id]||{st:"reading",pg:0,cols:[]},{dl:true}); saveShelf();
   return id;
 }
 
@@ -442,3 +444,45 @@ function setSeedOff(off){
     store.set("notes",NOTES);store.set("ideas",IDEAS);store.set("cols",COLS);saveShelf();}
   rebuild();
 }
+
+/* ================= 本地文件夹（File System Access API，Chrome / Edge） ================= */
+const fsx=window.fsx={handle:null,name:"",
+  supported:()=>"showDirectoryPicker" in window,
+  async init(){try{this.handle=await idb.meta("dir");this.name=this.handle?.name||"";}catch(e){this.handle=null;}},
+  async pick(){const h=await window.showDirectoryPicker({id:"creading",mode:"readwrite"});await idb.meta("dir",h);this.handle=h;this.name=h.name;await this.backup();return h;},
+  async forget(){await idb.meta("dir",null);this.handle=null;this.name="";},
+  async ok(ask){if(!this.handle)return false;const o={mode:"readwrite"};try{if(await this.handle.queryPermission(o)==="granted")return true;if(ask&&await this.handle.requestPermission(o)==="granted")return true;}catch(e){}return false;},
+  fileName(id){const t=(P[id]?.title||"paper").replace(/[\\/:*?"<>|]/g," ").replace(/\s+/g," ").trim().slice(0,80);return `${t} [${id}].pdf`;},
+  async write(name,data){const dir=await this.handle.getDirectoryHandle("creading",{create:true});const fh=await dir.getFileHandle(name,{create:true});const w=await fh.createWritable();await w.write(data);await w.close();},
+  async savePdf(id,blob){try{if(await this.ok(false))await this.write(this.fileName(id),blob);}catch(e){console.warn(e)}},
+  async findPdf(id){try{if(!await this.ok(false))return null;const dir=await this.handle.getDirectoryHandle("creading",{create:true});for await(const [n,h] of dir.entries()){if(h.kind==="file"&&n.endsWith(`[${id}].pdf`))return await h.getFile();}}catch(e){}return null;},
+  backupData(){return JSON.stringify({v:5,app:"creading",saved:new Date().toISOString(),imported:IMPORTED,shelf:SHELF,cols:COLS,notes:NOTES,ideas:IDEAS,scores:SCORES},null,1);},
+  async backup(){if(await this.ok(false)){await this.write("creading-data.json",new Blob([this.backupData()],{type:"application/json"}));this.last=Date.now();}},
+  backupSoon(){clearTimeout(this.t);this.t=setTimeout(()=>this.backup().catch(()=>{}),1500);}
+};
+fsx.init();
+async function askPersist(){try{if(navigator.storage?.persist&&!(await navigator.storage.persisted()))await navigator.storage.persist();}catch(e){}}
+
+/* ================= 在线阅读：不下载也能看 ================= */
+async function fetchPdf(url){
+  const isPdf=r=>r.ok&&/pdf|octet-stream/i.test(r.headers.get("content-type")||"");
+  try{const r=await fetch(url,{mode:"cors"});if(isPdf(r))return {blob:await r.blob(),via:"direct"};}catch(e){}
+  if(SET.proxy){try{const r=await fetch(SET.proxy.replace(/\/$/,"")+"/pdf?url="+encodeURIComponent(url));if(isPdf(r))return {blob:await r.blob(),via:"proxy"};}catch(e){}}
+  return null;
+}
+
+/* ================= v5 迁移：移除示例库，保留用户自己的内容 ================= */
+function setSeedData(on){
+  const ids=new Set(SEED.map(p=>p.id));
+  if(on){Object.entries(SEED_SHELF).forEach(([k,v])=>{if(!SHELF[k])SHELF[k]=Object.assign({},v)});
+    SEED_NOTES.forEach(n=>{if(!NOTES.some(m=>m.id===n.id))NOTES.push(n)});SEED_IDEAS.forEach(x=>{if(!IDEAS.some(m=>m.id===x.id))IDEAS.push(x)});
+    SEED_COLS.forEach(c=>{if(!COLS.some(m=>m.id===c.id))COLS.push(c)});}
+  else{Object.keys(SHELF).forEach(k=>{if(ids.has(k))delete SHELF[k]});NOTES=NOTES.filter(n=>!ids.has(n.paper)&&!SEED_NOTES.some(m=>m.id===n.id));
+    IDEAS=IDEAS.filter(x=>!SEED_IDEAS.some(m=>m.id===x.id));const used=new Set(Object.values(SHELF).flatMap(v=>v.cols||[]));COLS=COLS.filter(c=>!SEED_COLS.some(sc=>sc.id===c.id)||used.has(c.id));
+    Object.keys(SCORES).forEach(k=>{if(ids.has(k))delete SCORES[k]});}
+  SET.seedOff=!on;SET.tabs=(SET.tabs||[]).filter(k=>!ids.has(k)||on);if(!on&&ids.has(SET.lastRead))SET.lastRead=null;SET.linHist=[];
+  saveSet();store.set("notes",NOTES);store.set("ideas",IDEAS);store.set("cols",COLS);store.set("scores",SCORES);saveShelf();
+  AIREC=null;store.set("airec",null);rebuild();
+}
+function setSeedOff(off){setSeedData(!off);}
+if((STORED_SET.v||0)<5){ if(STORED_SET.v) setSeedData(false); SET.v=5; saveSet(); }

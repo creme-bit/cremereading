@@ -1,0 +1,61 @@
+/**
+ * 文脉 · 可选代理（Cloudflare Worker）
+ *
+ * 作用：
+ *   1. 解决浏览器直连 AI 接口时可能遇到的跨域（CORS）拦截；
+ *   2. 把 API Key 存在 Worker 的加密变量里，网页和 GitHub 仓库里都不出现 Key。
+ *
+ * 路由：
+ *   /ai/*        → AI_BASE（默认 https://api.deepseek.com），自动附加 AI_KEY
+ *   /openalex/*  → https://api.openalex.org，自动附加 OPENALEX_KEY
+ *
+ * 需要在 Worker 的 Settings → Variables 中设置：
+ *   AI_KEY           （Secret）DeepSeek 或其他 OpenAI 兼容服务的 Key
+ *   OPENALEX_KEY     （Secret）OpenAlex API Key
+ *   ALLOWED_ORIGINS  （文本）允许调用的网站，逗号分隔，例如
+ *                    https://creme-bit.github.io
+ *   AI_BASE          （文本，可选）默认 https://api.deepseek.com
+ *
+ * 只允许 ALLOWED_ORIGINS 中的网站调用，防止别人盗用你的额度。
+ */
+export default {
+  async fetch(request, env) {
+    const origin = request.headers.get("Origin") || "";
+    const allowed = (env.ALLOWED_ORIGINS || "").split(",").map(s => s.trim()).filter(Boolean);
+    const okOrigin = allowed.includes(origin);
+    const cors = {
+      "Access-Control-Allow-Origin": okOrigin ? origin : "null",
+      "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
+      "Access-Control-Allow-Headers": "Content-Type",
+      "Access-Control-Max-Age": "86400",
+      "Vary": "Origin",
+    };
+    if (request.method === "OPTIONS") return new Response(null, { status: okOrigin ? 204 : 403, headers: cors });
+    if (!okOrigin) return new Response("Origin not allowed", { status: 403, headers: cors });
+
+    const url = new URL(request.url);
+    let target, headers = new Headers();
+    headers.set("Content-Type", request.headers.get("Content-Type") || "application/json");
+
+    if (url.pathname.startsWith("/ai/")) {
+      const base = (env.AI_BASE || "https://api.deepseek.com").replace(/\/$/, "");
+      target = new URL(base + url.pathname.slice(3) + url.search);
+      headers.set("Authorization", "Bearer " + env.AI_KEY);
+    } else if (url.pathname.startsWith("/openalex/")) {
+      target = new URL("https://api.openalex.org/" + url.pathname.slice(10) + url.search);
+      if (env.OPENALEX_KEY) target.searchParams.set("api_key", env.OPENALEX_KEY);
+      if (request.method !== "GET") return new Response("Method not allowed", { status: 405, headers: cors });
+    } else {
+      return new Response("Not found", { status: 404, headers: cors });
+    }
+
+    const upstream = await fetch(target, {
+      method: request.method,
+      headers,
+      body: request.method === "POST" ? request.body : undefined,
+    });
+    const out = new Headers(upstream.headers);
+    Object.entries(cors).forEach(([k, v]) => out.set(k, v));
+    return new Response(upstream.body, { status: upstream.status, headers: out });
+  },
+};

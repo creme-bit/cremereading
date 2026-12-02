@@ -516,3 +516,25 @@ th{white-space:nowrap}
 td.t{min-width:280px}
 .colcell .tag{display:inline-block;line-height:20px;white-space:nowrap}
 .colcell{min-width:170px}
+
+/* ===== v0.3 多数据源与资源导航 ===== */
+.outlinks{grid-column:1/-1;display:flex;flex-wrap:wrap;gap:2px 12px;font-size:12px;line-height:20px;color:var(--muted);margin-top:6px}
+.outlinks a{color:var(--muted);text-decoration:underline;text-decoration-color:var(--line-strong);text-underline-offset:3px}
+.outlinks a:hover{color:var(--accent);text-decoration-color:currentColor}
+.r-outline .outlinks{flex-direction:column;gap:2px}
+.detail .outlinks{margin-top:14px;padding-top:12px;border-top:1px solid var(--line)}
+.empty .outlinks{justify-content:center;margin-top:16px}
+.empty-acts{margin-top:8px}
+.tag.src{background:var(--accent-soft);color:var(--accent)}
+.tag.on{background:var(--accent-soft);color:var(--accent);margin-left:8px}
+.ghost-chip{text-decoration:none;border-style:dashed}
+.src-note{margin:0;padding:10px 20px;font-size:13px;color:var(--ink-2);background:var(--mark-bg);border-bottom:1px solid var(--line)}
+.dir-sec{margin-bottom:28px;max-width:1180px}
+.dir-sec h2{font-size:15px;font-weight:600;margin:0 0 10px}
+.dir-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(240px,1fr));gap:12px}
+.dir-card{display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 0;background:var(--surface);border:1px solid var(--line);border-radius:var(--r-card);padding:14px 16px;text-decoration:none;transition:border-color var(--dur-fast) var(--ease-out),box-shadow var(--dur-fast) var(--ease-out)}
+.dir-card:hover{border-color:var(--line-strong);box-shadow:var(--shadow-1)}
+.dir-card b{font-family:var(--font-title);font-size:16px;font-weight:600}
+.dir-card small{flex-basis:100%;font-size:13px;line-height:20px;color:var(--muted)}
+.dir-card .host{flex-basis:100%;font-size:11px;color:var(--faint);margin-top:4px}
+@media (max-width:860px){.nav-src{display:none}}

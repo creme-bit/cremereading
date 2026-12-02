@@ -8,6 +8,10 @@
  * 路由：
  *   /ai/*        → AI_BASE（默认 https://api.deepseek.com），自动附加 AI_KEY
  *   /openalex/*  → https://api.openalex.org，自动附加 OPENALEX_KEY
+ *   /arxiv/*     → https://export.arxiv.org（arXiv 不允许网页直连，必须走代理）
+ *   /crossref/*  → https://api.crossref.org
+ *   /s2/*        → https://api.semanticscholar.org（可选 S2_KEY）
+ *   /epmc/*      → https://www.ebi.ac.uk
  *
  * 需要在 Worker 的 Settings → Variables 中设置：
  *   AI_KEY           （Secret）DeepSeek 或其他 OpenAI 兼容服务的 Key
@@ -15,6 +19,7 @@
  *   ALLOWED_ORIGINS  （文本）允许调用的网站，逗号分隔，例如
  *                    https://creme-bit.github.io
  *   AI_BASE          （文本，可选）默认 https://api.deepseek.com
+ *   S2_KEY           （Secret，可选）Semantic Scholar API Key，可提高额度
  *
  * 只允许 ALLOWED_ORIGINS 中的网站调用，防止别人盗用你的额度。
  */
@@ -46,7 +51,18 @@ export default {
       if (env.OPENALEX_KEY) target.searchParams.set("api_key", env.OPENALEX_KEY);
       if (request.method !== "GET") return new Response("Method not allowed", { status: 405, headers: cors });
     } else {
-      return new Response("Not found", { status: 404, headers: cors });
+      const GET_ROUTES = {
+        "/arxiv/": "https://export.arxiv.org/",
+        "/crossref/": "https://api.crossref.org/",
+        "/s2/": "https://api.semanticscholar.org/",
+        "/epmc/": "https://www.ebi.ac.uk/",
+      };
+      const prefix = Object.keys(GET_ROUTES).find(p => url.pathname.startsWith(p));
+      if (!prefix) return new Response("Not found", { status: 404, headers: cors });
+      if (request.method !== "GET") return new Response("Method not allowed", { status: 405, headers: cors });
+      target = new URL(GET_ROUTES[prefix] + url.pathname.slice(prefix.length) + url.search);
+      headers.set("User-Agent", "wenmai-proxy (+https://github.com/creme-bit/cremereading)");
+      if (prefix === "/s2/" && env.S2_KEY) headers.set("x-api-key", env.S2_KEY);
     }
 
     const upstream = await fetch(target, {

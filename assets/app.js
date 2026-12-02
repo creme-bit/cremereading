@@ -10,9 +10,12 @@ const store={
   get(k,d){try{const v=localStorage.getItem("wenmai."+k);return v?JSON.parse(v):d}catch(e){return d}},
   set(k,v){try{localStorage.setItem("wenmai."+k,JSON.stringify(v));return true}catch(e){toast("浏览器存储已满或不可用，本次修改未保存");return false}}
 };
-const DEFAULT_SET={theme:"library",oaKey:"",oaMail:"",aiPreset:"deepseek",aiBase:"https://api.deepseek.com",aiKey:"",aiModel:"deepseek-v4-pro",proxy:""};
-const SET=Object.assign({},DEFAULT_SET,store.get("settings",{}));
+const DEFAULT_SET={theme:"library",oaKey:"",oaMail:"",aiPreset:"deepseek",aiBase:"https://api.deepseek.com",aiKey:"",aiModel:"deepseek-flash",proxy:"",srcs:"openalex",v:3};
+const STORED_SET=store.get("settings",{});
+const SET=Object.assign({},DEFAULT_SET,STORED_SET);
 const saveSet=()=>store.set("settings",SET);
+/* 迁移：DeepSeek 旧模型名已停用或被转到 Flash，统一改为 deepseek-flash */
+if((STORED_SET.v||0)<3){ if(SET.aiPreset==="deepseek"&&["deepseek-chat","deepseek-reasoner","deepseek-v4-pro","deepseek-v4-flash",""].includes(SET.aiModel)) SET.aiModel="deepseek-flash"; SET.v=3; saveSet(); }
 const THEMES=[
   {id:"library",name:"图书馆",desc:"冷纸色与台灯绿，默认",sw:["#F4F5F2","#1F5B4C","#33508A","#F3DE68"]},
   {id:"glacier",name:"冰川",desc:"蓝灰冷色，适合长时间检索",sw:["#F1F4F7","#245C8F","#5B4B8A","#9EE0D4"]},
@@ -211,6 +214,76 @@ async function importById(raw){
   const p=mapWork(w); if(ax&&!p.arxiv)p.arxiv=ax[1]; importPaper(p); return p;
 }
 
+
+/* ================= 其他学术数据源 =================
+ * 能直连的用浏览器直接请求；不允许跨域的（arXiv）只能经由代理。
+ */
+const stripTags=t=>String(t||"").replace(/<[^>]+>/g," ").replace(/\s+/g," ").trim();
+const slug=s=>String(s).replace(/[^\w.\-]/g,"_");
+async function srcFetch(name,direct,proxyPath,opts={}){
+  const url=SET.proxy&&proxyPath?SET.proxy.replace(/\/$/,"")+proxyPath:direct;
+  if(!url) throw new Error(`${name} 不允许网页直接调用，需要在设置中配置代理后才能使用`);
+  let r; try{r=await fetch(url,opts)}catch(e){throw new Error(`无法连接 ${name}（可能被浏览器跨域拦截或网络不通）。可以换一个数据源，或在设置中配置代理`)}
+  if(r.status===429) throw new Error(`${name} 请求太频繁，请稍后再试`);
+  if(!r.ok) throw new Error(`${name} 返回错误 ${r.status}`);
+  return opts.text?r.text():r.json();
+}
+const SOURCES={
+  openalex:{name:"OpenAlex",desc:"2 亿余篇，全学科，含引用关系",async search(q){const j=await oa("works",{search:q,per_page:20,select:OA_SELECT});return {total:j.meta?.count,list:(j.results||[]).map(mapWork)};}},
+  crossref:{name:"Crossref",desc:"DOI 注册机构，覆盖期刊与会议，无需 Key",async search(q){
+    const u=new URL("https://api.crossref.org/works");u.searchParams.set("query",q);u.searchParams.set("rows","20");
+    u.searchParams.set("select","DOI,title,author,issued,container-title,is-referenced-by-count,abstract,subject,link");if(SET.oaMail)u.searchParams.set("mailto",SET.oaMail);
+    const j=await srcFetch("Crossref",u.href,"/crossref/works"+u.search);const it=j.message?.items||[];
+    return {total:j.message?.["total-results"],list:it.map(w=>{const au=(w.author||[]).map(a=>[a.given,a.family].filter(Boolean).join(" ")).filter(Boolean);const abs=stripTags(w.abstract);
+      const pdf=(w.link||[]).find(l=>/pdf/i.test(l["content-type"]||"")&&/^https?:/.test(l.URL||""));
+      return {id:"doi_"+slug(w.DOI),src:"crossref",doi:w.DOI,arxiv:null,year:w.issued?.["date-parts"]?.[0]?.[0]||null,venue:(w["container-title"]||[])[0]||"",
+        title:stripTags((w.title||[])[0])||"(无标题)",authors:au.slice(0,6).join(", ")+(au.length>6?", et al.":""),cites:w["is-referenced-by-count"]??null,
+        tags:(w.subject||[]).slice(0,2),refs:[],sum:abs?abs.slice(0,600):"Crossref 未提供摘要。",pdf:null};})};}},
+  s2:{name:"Semantic Scholar",desc:"AI2 出品，计算机与生物医学强，带 TLDR",async search(q){
+    const u=new URL("https://api.semanticscholar.org/graph/v1/paper/search");u.searchParams.set("query",q);u.searchParams.set("limit","20");
+    u.searchParams.set("fields","title,authors,year,venue,citationCount,abstract,externalIds,openAccessPdf,tldr,fieldsOfStudy");
+    const j=await srcFetch("Semantic Scholar",u.href,"/s2/graph/v1/paper/search"+u.search);
+    return {total:j.total,list:(j.data||[]).map(w=>{const au=(w.authors||[]).map(a=>a.name);const ex=w.externalIds||{};
+      return {id:"s2_"+slug(w.paperId),src:"s2",doi:ex.DOI||null,arxiv:ex.ArXiv||null,year:w.year||null,venue:w.venue||"",title:w.title||"(无标题)",
+        authors:au.slice(0,6).join(", ")+(au.length>6?", et al.":""),cites:w.citationCount??null,tags:(w.fieldsOfStudy||[]).slice(0,2),refs:[],
+        sum:(w.tldr?.text?"TLDR："+w.tldr.text+" ":"")+((w.abstract||"").slice(0,500)||(w.tldr?"":"未提供摘要。")),pdf:safeUrl(w.openAccessPdf?.url)};})};}},
+  epmc:{name:"Europe PMC",desc:"生命科学与医学，含 PubMed 全部记录",async search(q){
+    const u=new URL("https://www.ebi.ac.uk/europepmc/webservices/rest/search");u.searchParams.set("query",q);u.searchParams.set("format","json");u.searchParams.set("pageSize","20");u.searchParams.set("resultType","core");
+    const j=await srcFetch("Europe PMC",u.href,"/epmc/europepmc/webservices/rest/search"+u.search);
+    return {total:j.hitCount,list:(j.resultList?.result||[]).map(w=>{const pdf=(w.fullTextUrlList?.fullTextUrl||[]).find(f=>f.documentStyle==="pdf"&&/open/i.test(f.availability||""));
+      return {id:"epmc_"+slug(w.source+"_"+w.id),src:"epmc",doi:w.doi||null,arxiv:null,pmid:w.pmid||null,year:+w.pubYear||null,venue:w.journalInfo?.journal?.title||w.journalTitle||w.bookOrReportDetails?.publisher||"",
+        title:stripTags(w.title)||"(无标题)",authors:(w.authorString||"").split(", ").slice(0,6).join(", ")+((w.authorString||"").split(", ").length>6?", et al.":""),
+        cites:w.citedByCount??null,tags:(w.keywordList?.keyword||[]).slice(0,2),refs:[],sum:stripTags(w.abstractText).slice(0,600)||"未提供摘要。",pdf:safeUrl(pdf?.url)};})};}},
+  arxiv:{name:"arXiv",desc:"预印本最新成果；需配置代理",async search(q){
+    const u="/arxiv/api/query?search_query="+encodeURIComponent("all:"+q)+"&max_results=20&sortBy=relevance";
+    const xml=await srcFetch("arXiv",null,u,{text:true});const d=new DOMParser().parseFromString(xml,"application/xml");
+    const T=(el,tag)=>stripTags(el.getElementsByTagName(tag)[0]?.textContent);
+    const entries=[...d.getElementsByTagName("entry")];
+    return {total:+(d.getElementsByTagName("opensearch:totalResults")[0]?.textContent||entries.length),list:entries.map(e=>{
+      const id=(T(e,"id").match(/abs\/(.+?)(v\d+)?$/)||[])[1]||T(e,"id");const au=[...e.getElementsByTagName("author")].map(a=>T(a,"name"));
+      return {id:"arxiv_"+slug(id),src:"arxiv",doi:T(e,"arxiv:doi")||null,arxiv:id,year:+T(e,"published").slice(0,4)||null,venue:"arXiv",title:T(e,"title"),
+        authors:au.slice(0,6).join(", ")+(au.length>6?", et al.":""),cites:null,tags:[e.getElementsByTagName("category")[0]?.getAttribute("term")].filter(Boolean),refs:[],sum:T(e,"summary").slice(0,600),pdf:`https://arxiv.org/pdf/${id}`};})};}}
+};
+/* 导入非 OpenAlex 来源的论文时，若有 DOI 或 arXiv 号且可用 OpenAlex，则用 OpenAlex 补全引用关系 */
+async function importAny(p){
+  if(p.oa||!(SET.oaKey||SET.proxy)||!(p.doi||p.arxiv)){importPaper(p);return p;}
+  try{const q=await importById(p.doi||p.arxiv);if(!q.pdf&&p.pdf){q.pdf=p.pdf;store.set("imported",IMPORTED);}return q;}catch(e){importPaper(p);return p;}
+}
+/* 去其他数据库查找 */
+function outLinks(p,compact){
+  const t=encodeURIComponent(p.title||"");const L=[
+    ["Google 学术",`https://scholar.google.com/scholar?q=${t}`],
+    ["百度学术",`https://xueshu.baidu.com/s?wd=${t}`],
+    ["Semantic Scholar",`https://www.semanticscholar.org/search?q=${t}`],
+    p.arxiv?["arXiv",`https://arxiv.org/abs/${encodeURIComponent(p.arxiv)}`]:["arXiv",`https://arxiv.org/search/?query=${t}&searchtype=all`],
+    ["DBLP",`https://dblp.org/search?q=${t}`],
+    p.doi?["Unpaywall 找免费全文",`https://unpaywall.org/${p.doi}`]:null,
+    p.doi?["DOI 原文",`https://doi.org/${p.doi}`]:null,
+    !compact?["PubMed",`https://pubmed.ncbi.nlm.nih.gov/?term=${t}`]:null
+  ].filter(Boolean);
+  return `<div class="outlinks"><span>去其他库查找：</span>${L.map(([n,u])=>`<a href="${esc(u)}" target="_blank" rel="noopener">${n}</a>`).join("")}</div>`;
+}
+
 /* ================= IndexedDB：本地 PDF ================= */
 const idb={db:null,
   open(){return this.db||(this.db=new Promise((ok,no)=>{const r=indexedDB.open("wenmai",1);r.onupgradeneeded=()=>r.result.createObjectStore("pdfs");r.onsuccess=()=>ok(r.result);r.onerror=()=>no(r.error)}))},
@@ -230,7 +303,7 @@ async function importLocalPdf(file,attachTo){
 
 /* ================= AI 助读 ================= */
 const PRESETS={
-  deepseek:{name:"DeepSeek",base:"https://api.deepseek.com",model:"deepseek-v4-pro"},
+  deepseek:{name:"DeepSeek",base:"https://api.deepseek.com",model:"deepseek-flash"},
   qwen:{name:"通义千问（DashScope 兼容模式）",base:"https://dashscope.aliyuncs.com/compatible-mode/v1",model:"qwen-plus"},
   custom:{name:"自定义 OpenAI 兼容接口",base:"",model:""}
 };
@@ -281,10 +354,10 @@ function viewSearch(q){
   const tags=["全部",...new Set(ALL().filter(p=>!p.oa||inShelf(p.id)).flatMap(p=>p.tags||[]))].slice(0,16);
   $("#view").innerHTML=`
   <div class="search-head">
-    <div><h1 class="h1">检索文献</h1><p class="sub">搜索本地知识库，或切换到 OpenAlex 在线检索全球 2 亿余篇学术文献并一键导入。</p></div>
+    <div><h1 class="h1">检索文献</h1><p class="sub">搜索本地知识库，或在线检索 OpenAlex、Crossref、Semantic Scholar、Europe PMC、arXiv 并一键导入。</p></div>
     <div class="seg" id="srcseg" role="group" aria-label="检索范围">
       <button data-src="local" aria-pressed="${sState.src==="local"}">${icon("shelf")}本地知识库</button>
-      <button data-src="online" aria-pressed="${sState.src==="online"}">${icon("globe")}OpenAlex 在线</button>
+      <button data-src="online" aria-pressed="${sState.src==="online"}">${icon("globe")}在线数据库</button>
     </div>
     <form class="bigq" id="bigq" role="search">
       ${icon("search")}<label class="sr" for="bigq-in">检索</label>
@@ -298,7 +371,8 @@ function viewSearch(q){
       <label class="sr" for="f-sort">排序</label>
       <select id="f-sort">
         ${[["rel","按相关度"],["core","按核心度"],["cites","按引用数"],["new","最新发表"],["old","最早发表"]].map(([v,l])=>`<option value="${v}" ${sState.sort===v?"selected":""}>${l}</option>`).join("")}
-      </select></div>`:`<p class="hint">${SET.oaKey||SET.proxy?"已配置 OpenAlex。":"未填写 OpenAlex API Key：无 Key 每天仅有少量测试额度，"+`<a href="#/settings">去设置填写（免费）</a>。`}</p>`}
+      </select></div>`:`<div class="filters" id="srcchips" role="radiogroup" aria-label="数据源">${Object.entries(SOURCES).map(([k,v])=>`<button class="chip" data-s="${k}" role="radio" aria-pressed="${SET.srcs===k}" title="${esc(v.desc)}">${v.name}${k==="arxiv"&&!SET.proxy?"（需代理）":""}</button>`).join("")}<a class="chip ghost-chip" href="#/sources">更多资源 →</a></div>
+      <p class="hint">${esc(SOURCES[SET.srcs]?.desc||"")}。${SET.srcs==="openalex"&&!(SET.oaKey||SET.proxy)?`未填写 OpenAlex Key 时额度很少，失败会自动改用 Crossref。<a href="#/settings">去设置填写（免费）</a>`:""}</p>`}
   </div>
   <div class="s-grid">
     <section aria-label="检索结果"><div class="result-meta" id="rmeta"></div><div class="results" id="results"></div></section>
@@ -311,7 +385,7 @@ function viewSearch(q){
     $("#f-shelf").onclick=()=>{sState.shelfOnly=!sState.shelfOnly;viewSearch();};
     $("#f-sort").onchange=e=>{sState.sort=e.target.value;renderLocal(false);};
     renderLocal(!!sState.q);
-  } else renderOnline();
+  } else { $("#srcchips").onclick=e=>{const b=e.target.closest("[data-s]");if(b){SET.srcs=b.dataset.s;saveSet();viewSearch();}}; renderOnline(); }
   bindReco();
 }
 function resultCard(p,q,online){
@@ -321,9 +395,9 @@ function resultCard(p,q,online){
     <h3>${online&&!sh?hi(p.title,q):`<a href="#/read/${esc(p.id)}">${hi(p.title,q)}</a>`}</h3>
     <div class="authors">${hi(p.authors,q)}</div>
     <p class="abstract">${hi(p.sum,q)}</p>
-    <div class="cite"><b class="num">${fmt(p.cites)}</b><small>次引用</small></div>
+    <div class="cite"><b class="num">${fmt(p.cites)}</b><small>次引用</small></div>${online?outLinks(p,true):""}
     <div class="row">
-      <div class="tags">${(p.tags||[]).map(t=>`<span class="tag">${esc(t)}</span>`).join("")}${online?"":`<span class="tag" title="在本地关系网中的 PageRank 排名">核心度 #${pr.rank[p.id]}</span>`}</div>
+      <div class="tags">${online?`<span class="tag src">${esc(SOURCES[p.src||"openalex"]?.name||"")}</span>`:""}${(p.tags||[]).map(t=>`<span class="tag">${esc(t)}</span>`).join("")}${online?"":`<span class="tag" title="在本地关系网中的 PageRank 排名">核心度 #${pr.rank[p.id]}</span>`}</div>
       ${dlBtn(p)}
       ${online&&!sh?`<button class="btn primary" data-import="${esc(p.id)}">${icon("plus")}导入书架</button>`
         :`<a class="btn" href="#/lineage/${esc(p.id)}">${icon("lineage")}脉络</a><a class="btn primary" href="#/read/${esc(p.id)}">${icon("book")}阅读</a>`}
@@ -346,28 +420,31 @@ function renderLocal(withSkeleton){
   list.sort((a,b)=>s==="new"?(b.year||0)-(a.year||0):s==="old"?(a.year||9999)-(b.year||9999):s==="cites"?(b.cites||0)-(a.cites||0):s==="core"?pr.score[b.id]-pr.score[a.id]:rel(b)-rel(a));
   const draw=()=>{
     meta.innerHTML=`<span class="num">${list.length} 篇结果${sState.q?`，关键词“${esc(sState.q)}”`:""}</span><span>本地知识库</span>`;
-    if(!list.length){box.innerHTML=`<div class="empty"><h4>本地没有匹配的论文</h4><p>试试切换到“OpenAlex 在线”检索，找到后可直接导入书架。</p><button class="btn primary" id="go-online">${icon("globe")}在线检索“${esc(sState.q)}”</button></div>`;
+    if(!list.length){box.innerHTML=`<div class="empty"><h4>本地没有匹配的论文</h4><p>试试在线数据库，找到后可直接导入书架。</p>${outLinks({title:sState.q})}<button class="btn primary" id="go-online">${icon("globe")}在线检索“${esc(sState.q)}”</button></div>`;
       $("#go-online").onclick=()=>{sState.src="online";viewSearch();};return;}
     box.innerHTML=list.map(p=>resultCard(p,sState.q,false)).join("");
   };
   if(withSkeleton){box.innerHTML=skeleton();setTimeout(draw,220);}else draw();
 }
 async function renderOnline(){
-  const box=$("#results"),meta=$("#rmeta");
-  if(!sState.q.trim()){meta.innerHTML="";box.innerHTML=`<div class="empty"><h4>在线检索 OpenAlex</h4><p>输入关键词后回车。结果按相关度排序，可直接导入书架并展开它的上下游文献。</p></div>`;return;}
-  box.innerHTML=skeleton(); meta.innerHTML=`<span>正在检索 OpenAlex…</span>`;
-  try{
-    const j=await oa("works",{search:sState.q,per_page:20,select:OA_SELECT});
-    const list=(j.results||[]).map(mapWork);
-    putCache(list.filter(p=>!inShelf(p.id)));
-    if(!$("#results"))return;
-    meta.innerHTML=`<span class="num">约 ${(j.meta?.count||0).toLocaleString()} 篇，显示前 ${list.length} 篇</span><span>数据来源 OpenAlex</span>`;
-    box.innerHTML=list.length?list.map(p=>resultCard(p,sState.q,true)).join(""):`<div class="empty"><h4>没有找到结果</h4><p>换个关键词试试，英文关键词通常结果更多。</p></div>`;
-    box.querySelectorAll("[data-import]").forEach(b=>b.onclick=()=>{const p=P[b.dataset.import];importPaper(p);toast(`已导入：${p.title}`);renderOnline();});
-  }catch(e){
-    if(!$("#results"))return;
-    meta.innerHTML=""; box.innerHTML=`<div class="empty"><h4>在线检索没有成功</h4><p>${esc(e.message)}</p><a class="btn primary" href="#/settings">打开设置</a></div>`;
+  const box=$("#results"),meta=$("#rmeta"); let key=SET.srcs in SOURCES?SET.srcs:"openalex";
+  if(!sState.q.trim()){meta.innerHTML="";box.innerHTML=`<div class="empty"><h4>在线检索 ${SOURCES[key].name}</h4><p>输入关键词后回车。结果可直接导入书架；有 DOI 的论文导入时会用 OpenAlex 补全引用关系。</p></div>`;return;}
+  box.innerHTML=skeleton(); meta.innerHTML=`<span>正在检索 ${SOURCES[key].name}…</span>`;
+  const q=sState.q; let note="";
+  let res;
+  try{ res=await SOURCES[key].search(q); }
+  catch(e){
+    if(key==="openalex"){ note=`OpenAlex 未成功（${e.message}），已改用 Crossref。`; key="crossref";
+      try{res=await SOURCES.crossref.search(q);}catch(e2){res=null;note=e.message+"；Crossref 也未成功："+e2.message;} }
+    else note=e.message;
   }
+  if(!$("#results")||sState.q!==q) return;
+  if(!res){meta.innerHTML="";box.innerHTML=`<div class="empty"><h4>在线检索没有成功</h4><p>${esc(note)}</p><div class="empty-acts"><a class="btn primary" href="#/settings">打开设置</a></div>${outLinks({title:q})}</div>`;return;}
+  const list=res.list.filter(p=>p.title);
+  putCache(list.filter(p=>!inShelf(p.id)));
+  meta.innerHTML=`<span class="num">${res.total!=null?`约 ${(+res.total).toLocaleString()} 篇，`:""}显示前 ${list.length} 篇</span><span>数据来源 ${SOURCES[key].name}</span>`;
+  box.innerHTML=(note?`<p class="src-note">${esc(note)}</p>`:"")+(list.length?list.map(p=>resultCard(p,q,true)).join(""):`<div class="empty"><h4>没有找到结果</h4><p>换个关键词或换一个数据源试试，英文关键词通常结果更多。</p>${outLinks({title:q})}</div>`);
+  box.querySelectorAll("[data-import]").forEach(b=>b.onclick=async()=>{b.disabled=true;b.textContent="导入中…";const p=await importAny(P[b.dataset.import]);toast(`已导入：${p.title}`);renderOnline();});
 }
 function recoBlock(){
   const rs=recommend(3); if(!rs.length) return "";
@@ -459,6 +536,7 @@ async function viewRead(id){
       <ol id="outline">${outline.length?outline.map(([a,t,l])=>`<li><a href="#" data-sec="${a}" class="${l?"lvl2":""}">${t}</a></li>`).join(""):`<li class="muted-s">导入 PDF 后显示页码目录</li>`}</ol>
       <h4 style="margin-top:24px">本文信息</h4>
       <div class="meta-s"><div class="mono">${esc(callno(p))}</div>${esc(p.venue||"")}<br>引用 <span class="num">${fmt(p.cites)}</span> · 核心度 #${pagerank().rank[id]}<br>上游 ${(p.refs||[]).filter(x=>P[x]).length} · 下游 ${citers(id).length}</div>
+      <h4 style="margin-top:24px">其他来源</h4>${outLinks(p)}
     </nav>
     <div class="r-stage" id="stage">
       <div class="r-bar">
@@ -708,7 +786,7 @@ function detailHTML(q,relTag,focus){
       ${inShelf(q.id)?`<a class="btn primary" href="#/read/${esc(q.id)}">${icon("book")}阅读</a>`:`<button class="btn primary" data-add="${esc(q.id)}">${icon("plus")}加入书架</button>`}
       ${q.id!==focus?`<a class="btn" href="#/lineage/${esc(q.id)}">${icon("target")}设为中心</a>`:""}
       ${dlBtn(q)}
-    </div>`;
+    </div>${outLinks(q,true)}`;
 }
 function renderDetail(focus){
   const q=P[linSel],d=$("#detail");if(!d)return;
@@ -861,11 +939,11 @@ function viewSettings(){
       <div class="field"><label for="s-preset">服务商</label><select id="s-preset">${Object.entries(PRESETS).map(([k,v])=>`<option value="${k}" ${pr===k?"selected":""}>${v.name}</option>`).join("")}</select></div>
       <div class="field"><label for="s-base">接口地址（Base URL）</label><input id="s-base" value="${esc(SET.aiBase)}" placeholder="https://api.deepseek.com"></div>
       <div class="field"><label for="s-key">API Key</label><input id="s-key" type="password" autocomplete="off" value="${esc(SET.aiKey)}" placeholder="sk-…"></div>
-      <div class="field"><label for="s-model">模型</label><input id="s-model" list="models" value="${esc(SET.aiModel)}"><datalist id="models"></datalist></div>
+      <div class="field"><label for="s-model">模型 <span class="hint" style="display:inline">（DeepSeek 推荐 deepseek-flash：快、便宜）</span></label><input id="s-model" list="models" value="${esc(SET.aiModel)}"><datalist id="models"></datalist></div>
       <div class="field-row"><button class="btn" id="t-ai">获取模型列表并测试</button><span class="hint" id="m-ai"></span></div>
     </section>
     <section class="set-sec"><h2>代理（可选）</h2>
-      <p class="hint">如果浏览器拦截了跨域请求，或你不想在浏览器里保存 Key，可以部署仓库中的 <code>worker/proxy.js</code> 到 Cloudflare Workers（免费），把 Key 存在 Worker 里，然后在这里填写 Worker 地址。填写后，上面的两个 Key 不会再被使用。</p>
+      <p class="hint">arXiv 检索必须经过代理。如果浏览器拦截了跨域请求，或你不想在浏览器里保存 Key，可以部署仓库中的 <code>worker/proxy.js</code> 到 Cloudflare Workers（免费），把 Key 存在 Worker 里，然后在这里填写 Worker 地址。填写后，上面的两个 Key 不会再被使用。</p>
       <div class="field"><label for="s-proxy">代理地址</label><input id="s-proxy" value="${esc(SET.proxy)}" placeholder="https://wenmai-proxy.你的子域.workers.dev"></div>
     </section>
     <section class="set-sec"><h2>数据</h2>
@@ -894,6 +972,55 @@ function viewSettings(){
   $("#b-clear").onclick=e=>{const b=e.currentTarget;if(b.dataset.confirm!=="1"){b.dataset.confirm="1";b.textContent="再点一次确认清除（不可撤销）";setTimeout(()=>{b.dataset.confirm="";b.textContent="清除本地数据"},4000);return;}
     ["imported","cache","shelf","cols","notes"].forEach(k=>{try{localStorage.removeItem("wenmai."+k)}catch(e){}});location.reload();};
 }
+
+/* ================= 视图：学术资源导航 ================= */
+const DIRECTORY=[
+ {g:"综合检索",items:[
+  ["Google 学术","https://scholar.google.com","覆盖最广的学术搜索，含引用追踪；国内访问可能受限"],
+  ["百度学术","https://xueshu.baidu.com","中文友好，聚合知网、万方等来源"],
+  ["Semantic Scholar","https://www.semanticscholar.org","AI 驱动，提供 TLDR 摘要与引用意图","s2"],
+  ["OpenAlex","https://openalex.org","完全开放的学术图谱，本站默认数据源","openalex"],
+  ["Crossref","https://search.crossref.org","DOI 注册机构的元数据检索","crossref"],
+  ["BASE","https://www.base-search.net","比勒费尔德大学的开放获取学术搜索"],
+  ["CORE","https://core.ac.uk","全球开放获取论文全文聚合"],
+  ["Lens","https://www.lens.org","学术文献与专利联合检索"]]},
+ {g:"中文数据库",items:[
+  ["中国知网 CNKI","https://www.cnki.net","中文期刊、学位论文、会议的主要来源，多数需机构订阅"],
+  ["万方数据","https://www.wanfangdata.com.cn","中文期刊、学位论文与标准"],
+  ["维普","https://www.cqvip.com","中文科技期刊"],
+  ["国家科技图书文献中心 NSTL","https://www.nstl.gov.cn","国家级科技文献保障平台"],
+  ["中国科学院预印本 ChinaXiv","https://chinaxiv.org","中文预印本平台"]]},
+ {g:"预印本",items:[
+  ["arXiv","https://arxiv.org","物理、数学、计算机等领域预印本","arxiv"],
+  ["bioRxiv","https://www.biorxiv.org","生物学预印本"],
+  ["medRxiv","https://www.medrxiv.org","医学与健康科学预印本"],
+  ["SSRN","https://www.ssrn.com","社会科学、经济、法律预印本"],
+  ["OpenReview","https://openreview.net","ICLR 等会议的论文与公开评审意见"]]},
+ {g:"学科专库",items:[
+  ["PubMed","https://pubmed.ncbi.nlm.nih.gov","生物医学文献索引"],
+  ["Europe PMC","https://europepmc.org","生命科学文献，含大量开放全文","epmc"],
+  ["IEEE Xplore","https://ieeexplore.ieee.org","电子电气与计算机"],
+  ["ACM Digital Library","https://dl.acm.org","计算机科学"],
+  ["DBLP","https://dblp.org","计算机科学文献目录，查作者与会议很快"],
+  ["ACL Anthology","https://aclanthology.org","自然语言处理论文全集，全部免费"],
+  ["NASA ADS","https://ui.adsabs.harvard.edu","天文学与物理学"],
+  ["JSTOR","https://www.jstor.org","人文社科期刊与图书"]]},
+ {g:"开放获取与工具",items:[
+  ["Unpaywall","https://unpaywall.org","按 DOI 查找合法的免费全文版本"],
+  ["DOAJ","https://doaj.org","开放获取期刊目录"],
+  ["Connected Papers","https://www.connectedpapers.com","以一篇论文为种子生成相似论文图"],
+  ["Litmaps","https://www.litmaps.com","文献引用地图与追踪"],
+  ["ResearchRabbit","https://www.researchrabbit.ai","文献发现与合集"],
+  ["Hugging Face Papers","https://huggingface.co/papers","每日热门 AI 论文"],
+  ["Zotero","https://www.zotero.org","免费的文献管理软件"]]}
+];
+function viewSources(){
+  $("#view").innerHTML=`
+  <div class="toolbar"><div><h1 class="h1">学术资源</h1><p class="sub">常用的学术数据库与工具。标有“已接入”的可以直接在本站检索；其余作为外部链接，在新标签页打开。</p></div></div>
+  ${DIRECTORY.map(d=>`<section class="dir-sec"><h2>${d.g}</h2><div class="dir-grid">${d.items.map(([n,u,desc,k])=>`
+    <a class="dir-card" href="${esc(u)}" target="_blank" rel="noopener"><b>${esc(n)}</b>${k?`<span class="tag on">已接入</span>`:""}<small>${esc(desc)}</small><span class="host mono">${esc(new URL(u).host.replace(/^www\./,""))}</span></a>`).join("")}</div></section>`).join("")}
+  <p class="hint">需要机构订阅的数据库（如知网、IEEE），通过学校图书馆入口或校园网访问即可下载全文。</p>`;
+}
 function notFound(){$("#view").innerHTML=`<div class="empty"><h4>找不到这篇论文</h4><p>链接可能已失效，或这篇论文已被移出知识库。</p><a class="btn primary" href="#/search">返回检索</a></div>`;}
 
 /* ================= 路由 ================= */
@@ -908,6 +1035,7 @@ function route(){
   else if(v==="graph") viewGraph();
   else if(v==="notes") viewNotes();
   else if(v==="settings") viewSettings();
+  else if(v==="sources") viewSources();
   else notFound();
   if(v!=="read") scrollTo(0,0);
 }

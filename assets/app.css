@@ -997,3 +997,11 @@ body.modal-open{overflow:hidden}
 .r-bar{gap:6px}
 .rtabs{min-width:140px}
 .r-bar .btn.icon-only{width:32px;padding:0;justify-content:center}
+.web-note{display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px}
+.web-note .grow{flex:1}
+.web-note.ai{background:var(--accent-soft);color:var(--ink-2)}
+.web-note.ai b{color:var(--accent)}
+.weq{font-family:var(--font-mono);font-size:.82em;text-align:center;margin:1em 0;padding:8px 12px;background:var(--surface-2);border-radius:var(--r-input);overflow-x:auto;white-space:pre-wrap}
+.wim{font-family:var(--font-mono);font-size:.86em;background:var(--surface-2);padding:0 4px;border-radius:3px}
+.webtext .wtable{font-family:var(--font-ui);font-size:.82em;color:var(--muted);border:1px dashed var(--line-strong);border-radius:var(--r-input);padding:8px 12px}
+.webtext .wrule{opacity:.72}

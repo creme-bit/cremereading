@@ -656,5 +656,65 @@ async function pdfToBlocks(doc,onProgress){
       prev=l;});
   });
   flush();
-  return {v:1,blocks,body};
+  const raw=pages.map(p=>p.lines.map(l=>({t:l.t,k:l.h>=body*1.18?"H":l.h<body*.88?"S":""})));
+  return {v:2,blocks,body,raw};
+}
+
+/* ================= AI 精排：只整理版面，不改写原文 ================= */
+async function aiOnce(messages,maxTokens=8000){
+  const headers={"Content-Type":"application/json"};if(SET.aiKey&&!SET.proxy)headers.Authorization="Bearer "+SET.aiKey;
+  const r=await fetch(aiBase()+"/chat/completions",{method:"POST",headers,body:JSON.stringify({model:SET.aiModel,messages,temperature:0,max_tokens:maxTokens})});
+  if(!r.ok)throw new Error(`AI 接口返回 ${r.status}${r.status===401?"：API Key 无效":r.status===402?"：账户余额不足":""}`);
+  const j=await r.json();return j.choices?.[0]?.message?.content||"";
+}
+const REFLOW_SYS=`你是学术论文排版整理器。输入是从 PDF 逐行抽取的文字：每页以 <<<PAGE n>>> 开头；行首 [H] 表示字号较大（可能是标题），[S] 表示小字号（脚注、图注、页眉等）。
+请把它整理成 Markdown，规则：
+1. 严格保留原文的每一个词，不得改写、翻译、总结、补充或调整语序。
+2. 把被换行打断的句子合并成完整段落，段落之间空一行；行尾连字符断开的单词要拼回（如 "eco-" + "nomics" → "economics"）。
+3. 章节标题用 #、##、### 标记层级（论文题目用 #），不是标题的大字不要标成标题。
+4. 删除页眉、页脚、页码、期刊版权声明，以及图表里散落的坐标轴数字、图例碎片。
+5. 图注、表注保留为单独一段；无法还原的表格写成一行：[表格，见原版第 n 页]。
+6. 能识别的数学公式写成 LaTeX：行内用 $...$，独立公式单独一行用 $$...$$；无法辨认的保留原样。
+7. 每页开头照样输出 <<<PAGE n>>> 这一行。如果某页的第一段是上一页段落的延续，这一段以 ↪ 开头。
+8. 只输出整理后的 Markdown，不要任何解释。`;
+const normWords=t=>(t.toLowerCase().normalize("NFKD").match(/[a-z\u00c0-\u024f]{3,}|[\u4e00-\u9fff]/g)||[]);
+function reflowCheck(input,output){
+  const inp=normWords(input.replace(/<<<PAGE \d+>>>|\[[HS]\]/g,"")),out=normWords(output.replace(/<<<PAGE \d+>>>|\$[^$]*\$/g," "));
+  if(!out.length)return {ok:false,why:"空输出"};
+  const inSet=new Set(inp),joined=inp.join("");
+  const prec=out.filter(w=>inSet.has(w)||joined.includes(w)).length/out.length;
+  const outSet=new Set(out);const recall=inp.filter(w=>outSet.has(w)).length/Math.max(1,inp.length);
+  return {ok:prec>=.9&&recall>=.72,prec,recall};
+}
+function mdToBlocks(md){
+  const blocks=[];let page=0;
+  md.replace(/\r/g,"").split(/\n\s*\n|\n(?=<<<PAGE|#{1,3} |\$\$)/).forEach(chunk=>{
+    chunk.split("\n").filter(x=>/^<<<PAGE \d+>>>/.test(x.trim())).forEach(x=>{page=+x.match(/\d+/)[0];blocks.push({type:"page",n:page});});
+    let t=chunk.split("\n").filter(x=>!/^<<<PAGE \d+>>>/.test(x.trim())).join(" ").replace(/\s+/g," ").trim();if(!t)return;
+    const h=t.match(/^(#{1,3})\s+(.*)$/);
+    if(h){blocks.push({type:"h",level:h[1].length,text:h[2],page});return;}
+    if(/^\$\$[\s\S]*\$\$$/.test(t)){blocks.push({type:"eq",text:t.replace(/^\$\$|\$\$$/g,"").trim(),page});return;}
+    if(t.startsWith("↪")){t=t.slice(1).trim();const prev=[...blocks].reverse().find(b=>b.type==="p");if(prev){prev.text=joinText(prev.text,t);return;}}
+    blocks.push({type:"p",text:t,page,small:/^(figure|fig\.|table|图|表)\s*\d/i.test(t),table:/^\[表格/.test(t)});
+  });
+  return blocks;
+}
+async function aiReflow(data,onProg){
+  const raw=data.raw||[];const chunks=[];let cur=[],len=0;
+  raw.forEach((lines,i)=>{const txt=`<<<PAGE ${i+1}>>>\n`+lines.map(l=>(l.k?`[${l.k}] `:"")+l.t).join("\n");
+    if(len+txt.length>6500&&cur.length){chunks.push(cur);cur=[];len=0;}cur.push({n:i+1,txt});len+=txt.length;});
+  if(cur.length)chunks.push(cur);
+  const res=new Array(chunks.length);let done=0,next=0;
+  const worker=async()=>{while(next<chunks.length){const i=next++;const input=chunks[i].map(c=>c.txt).join("\n");let md="",chk={ok:false};
+      try{md=await aiOnce([{role:"system",content:REFLOW_SYS},{role:"user",content:input}],Math.min(8000,Math.ceil(input.length/2.5)+500));chk=reflowCheck(input,md);}catch(e){chk={ok:false,why:e.message};}
+      res[i]={pages:chunks[i].map(c=>c.n),md,ok:chk.ok,why:chk.why};onProg&&onProg(++done,chunks.length);}};
+  await Promise.all([worker(),worker(),worker()]);
+  // 通过校验的块用 AI 结果，不通过的页退回规则排版
+  const blocks=[];let fallback=[];
+  res.forEach(r=>{
+    if(r.ok){const b=mdToBlocks(r.md);if(!b.some(x=>x.type==="page"))blocks.push({type:"page",n:r.pages[0]});blocks.push(...b);}
+    else{fallback.push(...r.pages);r.pages.forEach(n=>{let on=false;data.blocks.forEach(b=>{if(b.type==="page")on=b.n===n;if(on||(b.page===n&&b.type!=="page"))blocks.push(Object.assign({},b,{rule:true}));});});}
+  });
+  if(res.every(r=>!r.ok))throw new Error(res[0]?.why&&res[0].why.length<80?res[0].why:"AI 输出未通过原文比对");
+  return {blocks,fallback,ts:Date.now(),model:SET.aiModel};
 }

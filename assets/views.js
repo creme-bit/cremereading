@@ -422,7 +422,7 @@ async function renderWeb(blob,id){
   const slot=$("#pdfslot");if(!slot)return;slot.dataset.mode="web";
   try{
     let data=await idb.meta("web:"+id).catch(()=>null);
-    if(!data||data.v!==1||data.size!==blob.size){
+    if(!data||data.v!==2||data.size!==blob.size){
       slot.innerHTML=`<p class="note-pdf" id="webprog">正在转换为网页版…</p>`;
       const doc=await loadPdfDoc(blob,id);if(curPaper!==id)return;
       data=await pdfToBlocks(doc,(n,t)=>{const el=$("#webprog");if(el)el.textContent=`正在转换为网页版… 第 ${n}/${t} 页`;});data.size=blob.size;
@@ -433,13 +433,26 @@ async function renderWeb(blob,id){
     if(p&&p.local&&!p.titleFixed&&firstH&&firstH.text.length>8&&firstH.text.length<220){p.title=firstH.text;p.titleFixed=true;store.set("imported",IMPORTED);rebuild();
       $(".p-title")&&($(".p-title").textContent=p.title);const tab=$(".rtab.on a");if(tab){tab.textContent=shortTitle(p);tab.title=p.title;}toast("已用识别到的论文标题替换文件名");}
     $(".page").classList.remove("has-pdf");$(".page").classList.add("web");
+    const useAI=data.ai&&SHELF[id]?.engine!=="rule";const src=useAI?data.ai.blocks:data.blocks;
     let hi=0;const heads=[];
-    const html=data.blocks.map(b=>{
+    const html=src.map(b=>{
+      if(b.type==="eq")return `<div class="weq" title="公式（LaTeX）">${esc(b.text)}</div>`;
       if(b.type==="page")return `<div class="pg-mark" id="wp${b.n}"><span>第 ${b.n} 页</span><button class="linkbtn" data-topdf="${b.n}">看原版</button></div>`;
       if(b.type==="h"){const hid="wh"+(hi++);heads.push([hid,b.text,b.level]);return `<h${b.level===1?2:b.level===3?4:3} id="${hid}" class="wh">${esc(b.text)}</h${b.level===1?2:b.level===3?4:3}>`;}
-      return `<p class="${b.small?"wsmall":""}${b.ref?" wref":""}">${esc(b.text)}</p>`;}).join("");
-    slot.innerHTML=`<div class="web-note">网页版由 PDF 文字自动重排：图表与复杂公式可能缺失或错乱，遇到时点该页的“看原版”。</div><div class="webtext">${html}</div>`;
-    $("#outline").innerHTML=(heads.length?heads:[]).map(([h,t,l])=>`<li><a href="#" data-sec="${h}" class="${l===3?"lvl2":""}">${esc(t.length>60?t.slice(0,58)+"…":t)}</a></li>`).join("")||data.blocks.filter(b=>b.type==="page").map(b=>`<li><a href="#" data-sec="wp${b.n}">第 ${b.n} 页</a></li>`).join("");
+      return `<p class="${b.small?"wsmall":""}${b.ref?" wref":""}${b.table?" wtable":""}${b.rule&&useAI?" wrule":""}">${esc(b.text).replace(/\$([^$\n]{1,120})\$/g,'<code class="wim">$1</code>')}</p>`;}).join("");
+    const bar=useAI?`<div class="web-note ai"><b>AI 排版</b>（${esc(data.ai.model||"")}，原文用词经逐词比对）${data.ai.fallback?.length?`。第 ${data.ai.fallback.join("、")} 页未通过比对，已用规则排版（浅色显示）`:""}。<span class="grow"></span><button class="linkbtn" id="w-rule">切回规则排版</button><button class="linkbtn" id="w-redo">重新 AI 排版</button></div>`
+      :`<div class="web-note"><span>网页版由 PDF 文字按规则自动重排，断句或标题可能出错；图表与复杂公式请点该页的“看原版”。</span>${data.ai?`<button class="linkbtn" id="w-useai">切换到 AI 排版</button>`:`<button class="btn sm primary" id="w-ai">${icon("wand")}用 AI 重新排版</button>`}</div>`;
+    slot.innerHTML=`${bar}<div class="webtext">${html}</div>`;
+    const redo=async(btn)=>{if(!aiReady()){location.hash="#/settings";return;}if(!data.raw){toast("请先刷新页面再试");return;}
+      btn.disabled=true;const pages=data.raw.length;btn.textContent=`AI 排版中… 共 ${pages} 页`;
+      try{data.ai=await aiReflow(data,(d,t)=>{btn.textContent=`AI 排版中… ${d}/${t} 段`;});idb.meta("web:"+id,data).catch(()=>{});if(SHELF[id]){SHELF[id].engine="ai";saveShelf();}
+        toast(data.ai.fallback.length?`完成；${data.ai.fallback.length} 页未通过比对，已保留规则排版`:"AI 排版完成");renderWeb(blob,id);}
+      catch(e){toast("AI 排版没有成功："+e.message);btn.disabled=false;btn.textContent="重试 AI 排版";}};
+    if($("#w-ai"))$("#w-ai").onclick=e=>redo(e.currentTarget);
+    if($("#w-redo"))$("#w-redo").onclick=e=>redo(e.currentTarget);
+    if($("#w-rule"))$("#w-rule").onclick=()=>{SHELF[id].engine="rule";saveShelf();renderWeb(blob,id);};
+    if($("#w-useai"))$("#w-useai").onclick=()=>{SHELF[id].engine="ai";saveShelf();renderWeb(blob,id);};
+    $("#outline").innerHTML=heads.map(([h,t,l])=>`<li><a href="#" data-sec="${h}" class="${l===3?"lvl2":""}">${esc(t.length>60?t.slice(0,58)+"…":t)}</a></li>`).join("")||src.filter(b=>b.type==="page").map(b=>`<li><a href="#" data-sec="wp${b.n}">第 ${b.n} 页</a></li>`).join("");
     $("#outline").querySelectorAll("[data-sec]").forEach(a=>a.onclick=e=>{e.preventDefault();$("#"+a.dataset.sec)?.scrollIntoView({behavior:"smooth",block:"start"});});
     slot.querySelectorAll("[data-topdf]").forEach(b=>b.onclick=()=>{slot.dataset.mode="pdf";renderPdf(curBlob,id,{mode:"pdf",page:+b.dataset.topdf});});
     applyHighlights(id);

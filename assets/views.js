@@ -33,7 +33,8 @@ const rz=(k,dir,min,max,label)=>`<div class="rz" data-k="${k}" data-dir="${dir}"
 const fmtDate=ts=>{const d=new Date(ts);return `${d.getMonth()+1}-${d.getDate()}`;};
 
 /* ================= 视图：检索 ================= */
-let sState={q:"",tag:"全部",sort:"rel",shelfOnly:false,src:"local",osort:SET.osort||"rel",yr:SET.yr||"all",yFrom:"",yTo:""};
+let sState={q:"",tag:"全部",sort:"rel",shelfOnly:false,src:"local",osort:SET.osort||"rel",yr:SET.yr||"all",yFrom:"",yTo:"",mode:"all",entity:null};
+const PH={all:"标题、摘要、关键词中的任意词",title:"论文标题（可以只写一部分）",author:"作者姓名，例如 David Card",topic:"研究主题（英文效果更好），例如 minimum wage",journal:"期刊名，例如 American Economic Review",doi:"DOI，例如 10.1257/aer.91.5.1369"};
 const YRS=[["all","不限年份"],["1","近 1 年"],["3","近 3 年"],["5","近 5 年"],["10","近 10 年"],["custom","自定义…"]];
 function yearRange(){const y=new Date().getFullYear();if(sState.yr==="custom")return {from:+sState.yFrom||null,to:+sState.yTo||null};if(sState.yr==="all")return {from:null,to:null};return {from:y-(+sState.yr)+1,to:y};}
 function yearCtl(){return `<label class="sr" for="f-yr">年份</label><select id="f-yr">${YRS.map(([v,l])=>`<option value="${v}" ${sState.yr===v?"selected":""}>${l}</option>`).join("")}</select>${sState.yr==="custom"?`<span class="yrange"><input id="y-from" inputmode="numeric" maxlength="4" placeholder="起" value="${esc(sState.yFrom)}" aria-label="起始年份">–<input id="y-to" inputmode="numeric" maxlength="4" placeholder="止" value="${esc(sState.yTo)}" aria-label="截止年份"></span>`:""}`;}
@@ -48,9 +49,10 @@ function viewSearch(q){
       <button data-src="local" aria-pressed="${sState.src==="local"}">${icon("shelf")}本地知识库</button>
       <button data-src="online" aria-pressed="${sState.src==="online"}">${icon("globe")}在线数据库</button>
     </div>
+    <div class="smode" role="radiogroup" aria-label="搜索范围"><span class="small-m">搜索范围</span>${Object.entries(MODES).filter(([k])=>sState.src==="local"?k!=="doi":(SOURCES[SET.srcs]||SOURCES.openalex).modes.includes(k)).map(([k,l])=>`<button class="mchip" data-mode="${k}" role="radio" aria-checked="${sState.mode===k}">${l}</button>`).join("")}</div>
     <form class="bigq" id="bigq" role="search">
       ${icon("search")}<label class="sr" for="bigq-in">检索</label>
-      <input id="bigq-in" value="${esc(sState.q)}" placeholder="${sState.src==="online"?"输入主题、标题或作者（英文关键词结果更多）":"搜索标题、作者、标签、编号"}" autocomplete="off">
+      <input id="bigq-in" value="${esc(sState.q)}" placeholder="${PH[sState.mode]||PH.all}" autocomplete="off">
       <button class="btn primary" type="submit">检索</button>
     </form>
     ${sState.src==="local"?`<div class="filters" id="filters">
@@ -68,15 +70,16 @@ function viewSearch(q){
     <section aria-label="检索结果"><div class="result-meta" id="rmeta"></div><div class="results" id="results"></div></section>
     <aside>${recoBlock()}${recentBlock()}</aside>
   </div>`;
-  $("#srcseg").onclick=e=>{const b=e.target.closest("[data-src]");if(b){sState.src=b.dataset.src;viewSearch();}};
-  $("#bigq").onsubmit=e=>{e.preventDefault();sState.q=$("#bigq-in").value;history.replaceState(null,"","#/search/"+encodeURIComponent(sState.q));viewSearch();};
+  $("#srcseg").onclick=e=>{const b=e.target.closest("[data-src]");if(b){sState.src=b.dataset.src;sState.entity=null;viewSearch();}};
+  document.querySelector(".smode").onclick=e=>{const b=e.target.closest("[data-mode]");if(b){sState.mode=b.dataset.mode;sState.entity=null;viewSearch();$("#bigq-in").focus();}};
+  $("#bigq").onsubmit=e=>{e.preventDefault();if($("#bigq-in").value!==sState.q)sState.entity=null;sState.q=$("#bigq-in").value;history.replaceState(null,"","#/search/"+encodeURIComponent(sState.q));viewSearch();};
   if(sState.src==="local"){
     $("#filters").onclick=e=>{const b=e.target.closest("[data-tag]");if(b){sState.tag=b.dataset.tag;viewSearch();}};
     $("#f-shelf").onclick=()=>{sState.shelfOnly=!sState.shelfOnly;viewSearch();};
     $("#f-sort").onchange=e=>{sState.sort=e.target.value;renderLocal(false);};bindYear(()=>renderLocal(false));
     renderLocal(!!sState.q);
   } else {
-    $("#srcchips").onclick=e=>{const b=e.target.closest("[data-s]");if(b){SET.srcs=b.dataset.s;saveSet();viewSearch();}};
+    $("#srcchips").onclick=e=>{const b=e.target.closest("[data-s]");if(b){SET.srcs=b.dataset.s;saveSet();sState.entity=null;if(!SOURCES[SET.srcs].modes.includes(sState.mode))sState.mode="all";viewSearch();}};
     $("#econ").onclick=()=>{SET.econ=!SET.econ;saveSet();viewSearch();};
     $("#o-sort").onchange=e=>{sState.osort=SET.osort=e.target.value;saveSet();renderOnline();};bindYear(()=>renderOnline());
     renderOnline();
@@ -108,7 +111,7 @@ function renderLocal(withSkeleton){
     if(sState.shelfOnly&&!inShelf(p.id)) return false;
     const yrg=yearRange();if((yrg.from&&(p.year||0)<yrg.from)||(yrg.to&&(p.year||9999)>yrg.to)) return false;
     if(!q) return true;
-    const hay=[p.title,p.authors,p.arxiv,p.doi,p.venue,p.sum,(p.tags||[]).join(" ")].join(" ").toLowerCase();
+    const hay=({title:[p.title],author:[p.authors],topic:[(p.tags||[]).join(" "),p.sum],journal:[p.venue]}[sState.mode]||[p.title,p.authors,p.arxiv,p.doi,p.venue,p.sum,(p.tags||[]).join(" ")]).join(" ").toLowerCase();
     return q.split(/\s+/).every(w=>hay.includes(w));
   });
   const s=sState.sort,rel=p=>(p.title.toLowerCase().includes(q)?3:0)+(inShelf(p.id)?1:0)+pr.score[p.id];
@@ -126,19 +129,22 @@ async function renderOnline(){
   if(!sState.q.trim()){meta.innerHTML="";box.innerHTML=`<div class="empty"><h4>在线检索 ${SOURCES[key].name}</h4><p>输入关键词后回车。结果可直接导入书架；有 DOI 的论文导入时会用 OpenAlex 补全引用关系。</p></div>`;return;}
   box.innerHTML=skeleton();meta.innerHTML=`<span>正在检索 ${SOURCES[key].name}…</span>`;
   const q=sState.q;let note="",res;const yrg=yearRange();
-  const so=(SOURCES[key].sorts||[]).includes(sState.osort)?sState.osort:"rel";const opt={sort:so,from:yrg.from,to:yrg.to};
+  const so=(SOURCES[key].sorts||[]).includes(sState.osort)?sState.osort:"rel";const md=(SOURCES[key].modes||["all"]).includes(sState.mode)?sState.mode:"all";const opt={sort:so,from:yrg.from,to:yrg.to,mode:md,entity:sState.entity};
   try{res=await SOURCES[key].search(q,opt);}
   catch(e){
     if(key==="openalex"){note=`OpenAlex 未成功（${e.message}），已改用 Crossref。`;key="crossref";
-      try{res=await SOURCES.crossref.search(q,opt);}catch(e2){res=null;note=e.message+"；Crossref 也未成功："+e2.message;}}
+      try{res=await SOURCES.crossref.search(q,Object.assign({},opt,{mode:SOURCES.crossref.modes.includes(md)?md:"all",entity:null}));}catch(e2){res=null;note=e.message+"；Crossref 也未成功："+e2.message;}}
     else note=e.message;
   }
   if(!$("#results")||sState.q!==q) return;
   if(!res){meta.innerHTML="";box.innerHTML=`<div class="empty"><h4>在线检索没有成功</h4><p>${esc(note)}</p><div class="empty-acts"><a class="btn primary" href="#/settings">打开设置</a></div>${outLinks({title:q})}</div>`;return;}
   const list=res.list.filter(p=>p.title);if(res.note)note=(note?note+" ":"")+res.note;
   putCache(list.filter(p=>!inShelf(p.id)));
-  meta.innerHTML=`<span class="num">${res.total!=null?`约 ${(+res.total).toLocaleString()} 篇，`:""}显示前 ${list.length} 篇 · ${so==="rel"?"按相关度":"按"+SORTS[so]}${yrg.from||yrg.to?` · ${yrg.from||"…"}–${yrg.to||"…"} 年`:""}</span><span>数据来源 ${SOURCES[key].name}${SET.econ&&(key==="openalex"||key==="s2")?" · 仅"+fieldName():""}</span>`;
-  box.innerHTML=(note?`<p class="src-note">${esc(note)}</p>`:"")+(list.length?list.map(p=>resultCard(p,q,true)).join(""):`<div class="empty"><h4>没有找到结果</h4><p>换个关键词或换一个数据源试试，英文关键词通常结果更多。</p>${outLinks({title:q})}</div>`);
+  meta.innerHTML=`<span class="num">${res.total!=null?`约 ${(+res.total).toLocaleString()} 篇，`:""}显示前 ${list.length} 篇 · ${md!=="all"?"按"+MODES[md]+"检索 · ":""}${so==="rel"?(md==="all"?"按相关度":"按引用数"):"按"+SORTS[so]}${yrg.from||yrg.to?` · ${yrg.from||"…"}–${yrg.to||"…"} 年`:""}</span><span>数据来源 ${SOURCES[key].name}${SET.econ&&md==="all"&&(key==="openalex"||key==="s2")?" · 仅"+fieldName():""}</span>`;
+  const entKind={author:"作者",topic:"主题",journal:"期刊"}[md];
+  const entHTML=res.entities&&res.entities.length?`<div class="ents"><span class="small-m">匹配到的${entKind}（点选切换）</span>${res.entities.map(x=>`<button class="ent" data-ent="${esc(x.id)}" aria-pressed="${x.id===res.entity}"><b>${esc(x.name)}</b>${x.sub?`<small>${esc(x.sub)}</small>`:""}<small class="mono">${x.count!=null?fmt(x.count)+" 篇":""}${x.cites!=null?" · "+fmt(x.cites)+" 引用":""}</small></button>`).join("")}</div>`:"";
+  box.innerHTML=entHTML+(note?`<p class="src-note">${esc(note)}</p>`:"")+(list.length?list.map(p=>resultCard(p,q,true)).join(""):`<div class="empty"><h4>没有找到结果</h4><p>换个关键词或换一个数据源试试，英文关键词通常结果更多。</p>${outLinks({title:q})}</div>`);
+  box.querySelectorAll("[data-ent]").forEach(b=>b.onclick=()=>{sState.entity=b.dataset.ent;renderOnline();});
   box.querySelectorAll("[data-import]").forEach(b=>b.onclick=async()=>{b.disabled=true;b.textContent="导入中…";const p=await importAny(P[b.dataset.import]);toast(`已导入：${p.title}`);renderOnline();});
 }
 function recoBlock(){

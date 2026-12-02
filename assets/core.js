@@ -5,7 +5,7 @@ const store={
   get(k,d){try{const v=localStorage.getItem("wenmai."+k);return v?JSON.parse(v):d}catch(e){return d}},
   set(k,v){try{localStorage.setItem("wenmai."+k,JSON.stringify(v));return true}catch(e){toast("浏览器存储已满或不可用，本次修改未保存");return false}}
 };
-const DEFAULT_SET={theme:"library",oaKey:"",oaMail:"",aiPreset:"deepseek",aiBase:"https://api.deepseek.com",aiKey:"",aiModel:"deepseek-flash",proxy:"",srcs:"openalex",econ:true,ui:{},linHist:[],v:4};
+const DEFAULT_SET={theme:"library",oaKey:"",oaMail:"",aiPreset:"deepseek",aiBase:"https://api.deepseek.com",aiKey:"",aiModel:"deepseek-flash",proxy:"",srcs:"openalex",econ:true,field:20,seedOff:false,ui:{},linHist:[],v:4};
 const STORED_SET=store.get("settings",{});
 const SET=Object.assign({},DEFAULT_SET,STORED_SET);
 const saveSet=()=>store.set("settings",SET);
@@ -25,6 +25,24 @@ function applyTheme(t){
   if(location.hash.startsWith("#/graph")&&window.redrawGraphColors) redrawGraphColors();
 }
 
+/* ================= 学科（OpenAlex 的 26 个 field） ================= */
+const FIELDS=[
+ {id:20,zh:"经济学",en:"Economics, Econometrics and Finance",s2:"Economics"},{id:14,zh:"管理学与商科",en:"Business, Management and Accounting",s2:"Business"},
+ {id:33,zh:"社会科学",en:"Social Sciences",s2:"Sociology"},{id:32,zh:"心理学",en:"Psychology",s2:"Psychology"},
+ {id:17,zh:"计算机科学",en:"Computer Science",s2:"Computer Science"},{id:26,zh:"数学",en:"Mathematics",s2:"Mathematics"},
+ {id:18,zh:"决策科学",en:"Decision Sciences",s2:null},{id:12,zh:"人文与艺术",en:"Arts and Humanities",s2:"Philosophy"},
+ {id:27,zh:"医学",en:"Medicine",s2:"Medicine"},{id:28,zh:"神经科学",en:"Neuroscience",s2:"Biology"},
+ {id:13,zh:"生物化学与分子生物学",en:"Biochemistry, Genetics and Molecular Biology",s2:"Biology"},{id:11,zh:"农业与生物科学",en:"Agricultural and Biological Sciences",s2:"Agricultural and Food Sciences"},
+ {id:24,zh:"免疫与微生物学",en:"Immunology and Microbiology",s2:"Biology"},{id:30,zh:"药学与毒理学",en:"Pharmacology, Toxicology and Pharmaceutics",s2:"Medicine"},
+ {id:31,zh:"物理与天文",en:"Physics and Astronomy",s2:"Physics"},{id:16,zh:"化学",en:"Chemistry",s2:"Chemistry"},
+ {id:25,zh:"材料科学",en:"Materials Science",s2:"Materials Science"},{id:22,zh:"工程",en:"Engineering",s2:"Engineering"},
+ {id:15,zh:"化学工程",en:"Chemical Engineering",s2:"Engineering"},{id:21,zh:"能源",en:"Energy",s2:"Engineering"},
+ {id:23,zh:"环境科学",en:"Environmental Science",s2:"Environmental Science"},{id:19,zh:"地球与行星科学",en:"Earth and Planetary Sciences",s2:"Geology"},
+ {id:29,zh:"护理学",en:"Nursing",s2:"Medicine"},{id:36,zh:"健康相关职业",en:"Health Professions",s2:"Medicine"},
+ {id:34,zh:"兽医学",en:"Veterinary",s2:"Medicine"},{id:35,zh:"口腔医学",en:"Dentistry",s2:"Medicine"}];
+const curField=()=>FIELDS.find(f=>f.id===+SET.field)||FIELDS[0];
+const fieldName=()=>curField().zh;
+const fieldFilter=()=>"primary_topic.field.id:fields/"+curField().id;
 /* ================= 数据 ================= */
 const SEEDDATA=window.CREADING_SEED;
 const now=Date.now(), DAY=864e5;
@@ -58,9 +76,16 @@ const saveShelf=()=>{store.set("shelf",SHELF);counts()};
 const saveNotes=()=>{store.set("notes",NOTES);counts()};
 
 let P={}, CIT={}, PR=null;
+let ALIAS={};
+/* 在线文献与本地论文按 DOI 合并：同一篇论文只保留一个节点，引用关系改指向本地 id */
 function rebuild(){
-  P={}; [...SEED,...CACHE,...IMPORTED].forEach(p=>P[p.id]=p);
-  CIT={}; Object.values(P).forEach(p=>(p.refs||[]).forEach(r=>{if(P[r])(CIT[r]=CIT[r]||[]).push(p.id)}));
+  const doiMap={};[...(SET.seedOff?[]:SEED),...IMPORTED].forEach(p=>{if(p.doi)doiMap[p.doi.toLowerCase()]=p.id});
+  ALIAS={};
+  P={};[...(SET.seedOff?[]:SEED),...IMPORTED].forEach(p=>P[p.id]=p);
+  CACHE.forEach(c=>{const hit=c.doi&&doiMap[c.doi.toLowerCase()];if(hit&&hit!==c.id)ALIAS[c.id]=hit;else if(!P[c.id])P[c.id]=c;});
+  IMPORTED.forEach(c=>{if(c.oa){const hit=c.doi&&doiMap[c.doi.toLowerCase()];if(hit&&hit!==c.id)ALIAS[c.id]=hit;}});
+  Object.values(P).forEach(p=>{if(p.refs&&p.refs.some(r=>ALIAS[r]))p.refs=[...new Set(p.refs.map(r=>ALIAS[r]||r))];});
+  CIT={};Object.values(P).forEach(p=>(p.refs||[]).forEach(r=>{if(P[r]&&r!==p.id)(CIT[r]=CIT[r]||[]).push(p.id)}));
   PR=null;
 }
 rebuild();
@@ -95,7 +120,7 @@ function loadScript(src){return loaded[src]||(loaded[src]=new Promise((ok,no)=>{
 const D3="assets/vendor/d3.min.js";
 const PDFJS="assets/vendor/pdf.min.js";
 const PDFJS_WORKER="assets/vendor/pdf.worker.min.js";
-function addToShelf(id,st="todo"){if(!SHELF[id]){SHELF[id]={st,pg:0,dl:false,cols:[]};saveShelf();PR=null;}}
+function addToShelf(id,st="todo"){if(!SHELF[id]){SHELF[id]={st,pg:0,dl:false,cols:[],added:Date.now()};saveShelf();PR=null;}}
 
 /* ================= 分析：核心度与关联度 ================= */
 function pagerank(){
@@ -162,8 +187,11 @@ function putCache(list){
   CACHE=[...map.values()].slice(-400); store.set("cache",CACHE); rebuild();
 }
 function importPaper(p,st="todo"){
+  const same=p.doi&&[...SEED,...IMPORTED].find(x=>x.id!==p.id&&x.doi&&x.doi.toLowerCase()===p.doi.toLowerCase());
+  if(same){ if(!same.pdf&&p.pdf)same.pdf=p.pdf; addToShelf(same.id,st); return same; }
   if(!SEED.some(x=>x.id===p.id)){IMPORTED=IMPORTED.filter(x=>x.id!==p.id).concat([p]);CACHE=CACHE.filter(x=>x.id!==p.id);store.set("imported",IMPORTED);store.set("cache",CACHE);rebuild();}
   addToShelf(p.id,st);
+  return P[p.id]||p;
 }
 async function importById(raw){
   let s=raw.trim().replace(/^https?:\/\/(dx\.)?doi\.org\//i,"");
@@ -174,7 +202,7 @@ async function importById(raw){
   else if(ax) path="works/doi:10.48550/arXiv."+ax[1];
   else throw new Error("无法识别：请输入 DOI、arXiv 编号（如 1706.03762）或 OpenAlex ID（如 W2963403868）");
   const w=await oa(path,{select:OA_SELECT});
-  const p=mapWork(w); if(ax&&!p.arxiv)p.arxiv=ax[1]; importPaper(p); return p;
+  const p=mapWork(w); if(ax&&!p.arxiv)p.arxiv=ax[1]; return importPaper(p);
 }
 
 
@@ -192,7 +220,7 @@ async function srcFetch(name,direct,proxyPath,opts={}){
   return opts.text?r.text():r.json();
 }
 const SOURCES={
-  openalex:{name:"OpenAlex",desc:"2 亿余篇，全学科，含引用关系",async search(q){const pr={search:q,per_page:20,select:OA_SELECT};if(SET.econ)pr.filter="primary_topic.field.id:fields/20";const j=await oa("works",pr);return {total:j.meta?.count,list:(j.results||[]).map(mapWork)};}},
+  openalex:{name:"OpenAlex",desc:"2 亿余篇，全学科，含引用关系",async search(q){const pr={search:q,per_page:20,select:OA_SELECT};if(SET.econ)pr.filter=fieldFilter();const j=await oa("works",pr);return {total:j.meta?.count,list:(j.results||[]).map(mapWork)};}},
   crossref:{name:"Crossref",desc:"DOI 注册机构，覆盖期刊与会议，无需 Key",async search(q){
     const u=new URL("https://api.crossref.org/works");u.searchParams.set("query",q);u.searchParams.set("rows","20");
     u.searchParams.set("select","DOI,title,author,issued,container-title,is-referenced-by-count,abstract,subject,link");if(SET.oaMail)u.searchParams.set("mailto",SET.oaMail);
@@ -204,7 +232,7 @@ const SOURCES={
         tags:(w.subject||[]).slice(0,2),refs:[],sum:abs?abs.slice(0,600):"Crossref 未提供摘要。",pdf:null};})};}},
   s2:{name:"Semantic Scholar",desc:"AI2 出品，计算机与生物医学强，带 TLDR",async search(q){
     const u=new URL("https://api.semanticscholar.org/graph/v1/paper/search");u.searchParams.set("query",q);u.searchParams.set("limit","20");
-    u.searchParams.set("fields","title,authors,year,venue,citationCount,abstract,externalIds,openAccessPdf,tldr,fieldsOfStudy");if(SET.econ)u.searchParams.set("fieldsOfStudy","Economics");
+    u.searchParams.set("fields","title,authors,year,venue,citationCount,abstract,externalIds,openAccessPdf,tldr,fieldsOfStudy");if(SET.econ&&curField().s2)u.searchParams.set("fieldsOfStudy",curField().s2);
     const j=await srcFetch("Semantic Scholar",u.href,"/s2/graph/v1/paper/search"+u.search);
     return {total:j.total,list:(j.data||[]).map(w=>{const au=(w.authors||[]).map(a=>a.name);const ex=w.externalIds||{};
       return {id:"s2_"+slug(w.paperId),src:"s2",doi:ex.DOI||null,arxiv:ex.ArXiv||null,year:w.year||null,venue:w.venue||"",title:w.title||"(无标题)",
@@ -313,7 +341,7 @@ const SCORE_DIMS=["原创性","学术影响","方法严谨","现实意义","与�
 async function scorePaper(id){
   const p=P[id], pr=pagerank();
   const shelf=Object.keys(SHELF).filter(k=>P[k]&&k!==id).slice(0,30).map(k=>`- ${P[k].title} (${yr(P[k])})`).join("\n");
-  const sys=`你是一位严谨的经济学（及相关社会科学）文献评审。根据给定信息，对论文的重要性做简要评估。只输出 JSON，格式：
+  const sys=`你是一位严谨的${fieldName()}领域文献评审。根据给定信息，对论文的重要性做简要评估。只输出 JSON，格式：
 {"overall":0-10 的数字(一位小数),"dims":{"原创性":0-10,"学术影响":0-10,"方法严谨":0-10,"现实意义":0-10,"与书架关联":0-10},"priority":"必读|推荐|选读","verdict":"一句话中文评价，不超过40字","reasons":["理由1","理由2","理由3"]}
 评分要克制：只有开创性的经典才给 9 分以上。信息不足时如实说明并给出保守分数，不要编造事实。`;
   const user=`【标题】${p.title}\n【作者】${p.authors}\n【发表】${p.venue||"未知"} ${p.year||""}\n【引用数】${p.cites??"未知"}\n【本地引用网络核心度排名】${pr.rank[id]}/${pr.n}\n【摘要】${p.sum}\n【读者书架中的其他论文】\n${shelf||"（空）"}`;
@@ -343,6 +371,74 @@ function bindScore(root,after){
 const isWord=t=>!/[一-鿿]/.test(t)&&t.trim().split(/\s+/).length<=3&&t.length<=40;
 function translatePrompt(text){
   if(/[一-鿿]/.test(text)&&!/[a-z]{3}/i.test(text)) return "把下面的中文学术文字翻译成地道的英文学术表达，只输出译文。";
-  if(isWord(text)) return "你是经济学专业英汉词典。对给出的词或短语，严格按以下格式简洁输出：\n**词条** /音标/ 词性\n- 释义：最常用的 1-3 个中文义项\n- 经济学语境：它在经济学中的专门含义（若无则写“无特殊含义”）\n- 例句：一句经济学语境的英文例句（附中文）";
-  return "把下面的学术文字翻译成准确、通顺的中文。经济学专业术语第一次出现时用括号保留英文原词。只输出译文，不要解释。";
+  if(isWord(text)) return `你是${fieldName()}专业英汉词典。对给出的词或短语，严格按以下格式简洁输出：\n**词条** /音标/ 词性\n- 释义：最常用的 1-3 个中文义项\n- ${fieldName()}语境：它在${fieldName()}中的专门含义（若无则写“无特殊含义”）\n- 例句：一句${fieldName()}语境的英文例句（附中文）`;
+  return `把下面的学术文字翻译成准确、通顺的中文。${fieldName()}专业术语第一次出现时用括号保留英文原词。只输出译文，不要解释。`;
+}
+
+/* ================= 发现：自由探索与 AI 推荐 ================= */
+/* 自由探索：从书架出发，沿引用网络走一两步，随机挑几篇没读过的 */
+function exploreSample(n=3){
+  const shelf=Object.keys(SHELF).filter(k=>P[k]);
+  const pool=new Map();
+  shelf.forEach(s=>[...(P[s].refs||[]),...citers(s)].forEach(x=>{if(P[x]&&!inShelf(x))pool.set(x,{via:s,dir:(P[s].refs||[]).includes(x)?"up":"down"});}));
+  if(pool.size<n) ALL().filter(p=>!inShelf(p.id)&&!pool.has(p.id)).forEach(p=>pool.set(p.id,{via:null}));
+  const arr=[...pool.entries()];
+  for(let i=arr.length-1;i>0;i--){const j=Math.floor(Math.random()*(i+1));[arr[i],arr[j]]=[arr[j],arr[i]];}
+  return arr.slice(0,n).map(([id,v])=>({p:P[id],via:v.via,dir:v.dir}));
+}
+async function exploreOnline(){
+  const shelf=Object.keys(SHELF).filter(k=>P[k]);if(!shelf.length)throw new Error("书架还是空的");
+  const seed=P[shelf[Math.floor(Math.random()*shelf.length)]];
+  const q=seed.title.replace(/[^\w\s-]/g," ").split(/\s+/).filter(w=>w.length>3).slice(0,6).join(" ");
+  const pr={search:q,per_page:12,select:OA_SELECT,sort:"cited_by_count:desc"};if(SET.econ)pr.filter=fieldFilter();
+  const j=await oa("works",pr);const list=(j.results||[]).map(mapWork);putCache(list);
+  return {seed,list:list.map(p=>P[p.id]||P[ALIAS[p.id]]).filter(p=>p&&!inShelf(p.id)).slice(0,4)};
+}
+let AIREC=store.get("airec",null);
+async function aiRecommend(){
+  const shelf=Object.keys(SHELF).filter(k=>P[k]);
+  const cands=[...new Set([...recommend(15).map(x=>x.p.id),...ALL().filter(p=>!inShelf(p.id)).sort((a,b)=>pagerank().score[b.id]-pagerank().score[a.id]).slice(0,20).map(p=>p.id)])].slice(0,30);
+  const sys=`你是${fieldName()}方向研究生的读书导师。根据读者书架（含阅读状态）和候选文献，给出个性化推荐。只输出 JSON：
+{"picks":[{"id":"候选中的 id","reason":"为什么适合他现在读，不超过45字"}],"directions":[{"title":"值得探索的方向（中文，不超过12字）","query":"用于学术检索的英文关键词","why":"一句话说明，与书架的联系"}]}
+picks 从候选中选 3-5 篇，优先填补知识缺口、承上启下的文献；directions 给 3 个。不要编造候选之外的 id。`;
+  const user=`【书架】\n${shelf.map(k=>`- ${P[k].title}（${P[k].authors.split(",")[0]}，${yr(P[k])}）[${STLABEL[SHELF[k].st]}]`).join("\n")}\n\n【候选】\n${cands.map(k=>`- id=${k}｜${P[k].title}（${yr(P[k])}）｜${(P[k].tags||[]).join("/")}`).join("\n")}`;
+  const j=await aiJSON([{role:"system",content:sys},{role:"user",content:user}]);
+  AIREC={ts:Date.now(),picks:(j.picks||[]).filter(x=>P[x.id]).slice(0,5).map(x=>({id:x.id,reason:String(x.reason||"").slice(0,90)})),
+    directions:(j.directions||[]).slice(0,4).map(d=>({title:String(d.title||"").slice(0,20),query:String(d.query||"").slice(0,80),why:String(d.why||"").slice(0,90)}))};
+  store.set("airec",AIREC);return AIREC;
+}
+async function loadClassics(){
+  const j=await oa("works",{filter:fieldFilter(),sort:"cited_by_count:desc",per_page:100,select:OA_SELECT});
+  const list=(j.results||[]).map(w=>Object.assign(mapWork(w),{ctx:true}));putCache(list);return list.length;
+}
+
+/* ================= 新用户引导：AI 归纳学科与子方向 ================= */
+async function aiProfile(a){
+  const sys=`你是学术导航顾问。根据用户的回答，判断他最想学习的学科，并拆分出 3-5 个具体子方向，给出可用于学术数据库检索的英文关键词。只输出 JSON：
+{"field_id":学科编号（必须从列表中选）,"summary":"用一两句话复述他的兴趣与目标","level":"入门|进阶|研究","subfields":[{"name":"子方向中文名，不超过10字","query":"英文检索关键词，3-6 个词","why":"为什么推荐这个子方向，不超过40字"}],"advice":"给他的学习路径建议，2-3 句"}
+学科列表：${FIELDS.map(f=>f.id+"="+f.zh).join("，")}`;
+  const user=`身份：${a.role||"未说明"}\n倾向学科：${a.picked||"未选择"}\n想学什么：${a.want||"未填写"}\n已有基础：${a.base||"未填写"}\n目标：${a.goal||"未说明"}`;
+  const j=await aiJSON([{role:"system",content:sys},{role:"user",content:user}]);
+  const f=FIELDS.find(x=>x.id===+j.field_id)||FIELDS.find(x=>x.zh===a.picked)||FIELDS[0];
+  return {field:f.id,summary:String(j.summary||"").slice(0,160),level:j.level||"入门",advice:String(j.advice||"").slice(0,240),
+    subfields:(j.subfields||[]).slice(0,5).map(x=>({name:String(x.name||"").slice(0,16),query:String(x.query||"").slice(0,80),why:String(x.why||"").slice(0,80),on:true})).filter(x=>x.name&&x.query)};
+}
+/* 用 OpenAlex 为每个子方向找高被引论文，建专题并加入“想看” */
+async function buildStarter(subfields,per=3,onStep){
+  let added=0;
+  for(const sf of subfields){
+    onStep&&onStep(sf);
+    const j=await oa("works",{search:sf.query,filter:fieldFilter(),sort:"cited_by_count:desc",per_page:per+3,select:OA_SELECT});
+    const list=(j.results||[]).map(mapWork).filter(p=>p.title&&p.year).slice(0,per);
+    let col=COLS.find(c=>c.name===sf.name);if(!col){col={id:"c"+Date.now().toString(36)+Math.random().toString(36).slice(2,5),name:sf.name};COLS.push(col);}
+    list.forEach(p=>{const q=importPaper(p,"todo");const s=SHELF[q.id];if(s&&!(s.cols||[]).includes(col.id)){s.cols=[...(s.cols||[]),col.id];}added++;});
+  }
+  store.set("cols",COLS);saveShelf();return added;
+}
+function setSeedOff(off){
+  SET.seedOff=off;saveSet();
+  if(off){const ids=new Set(SEED.map(p=>p.id));Object.keys(SHELF).forEach(k=>{if(ids.has(k))delete SHELF[k]});
+    NOTES=NOTES.filter(n=>!ids.has(n.paper));IDEAS=IDEAS.filter(x=>!["i1","i2"].includes(x.id));COLS=COLS.filter(c=>!SEED_COLS.some(sc=>sc.id===c.id));
+    store.set("notes",NOTES);store.set("ideas",IDEAS);store.set("cols",COLS);saveShelf();}
+  rebuild();
 }

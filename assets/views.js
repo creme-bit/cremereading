@@ -46,7 +46,7 @@ function viewSearch(q){
     </div>
     <form class="bigq" id="bigq" role="search">
       ${icon("search")}<label class="sr" for="bigq-in">检索</label>
-      <input id="bigq-in" value="${esc(sState.q)}" placeholder="${sState.src==="online"?"输入主题、标题或作者，例如：adverse selection、minimum wage":"例如：契约、Akerlof、制度"}" autocomplete="off">
+      <input id="bigq-in" value="${esc(sState.q)}" placeholder="${sState.src==="online"?"输入主题、标题或作者（英文关键词结果更多）":"搜索标题、作者、标签、编号"}" autocomplete="off">
       <button class="btn primary" type="submit">检索</button>
     </form>
     ${sState.src==="local"?`<div class="filters" id="filters">
@@ -56,7 +56,7 @@ function viewSearch(q){
       <label class="sr" for="f-sort">排序</label>
       <select id="f-sort">${[["rel","按相关度"],["ai","按 AI 评分"],["core","按核心度"],["cites","按引用数"],["new","最新发表"],["old","最早发表"]].map(([v,l])=>`<option value="${v}" ${sState.sort===v?"selected":""}>${l}</option>`).join("")}</select></div>`
     :`<div class="filters" id="srcchips" role="radiogroup" aria-label="数据源">${Object.entries(SOURCES).map(([k,v])=>`<button class="chip" data-s="${k}" role="radio" aria-pressed="${SET.srcs===k}" title="${esc(v.desc)}">${v.name}${k==="arxiv"&&!SET.proxy?"（需代理）":""}</button>`).join("")}
-        <span class="sep"></span><button class="chip" id="econ" aria-pressed="${SET.econ}" title="OpenAlex 和 Semantic Scholar 只返回经济学领域">只看经济学</button><a class="chip ghost-chip" href="#/sources">更多资源 →</a></div>
+        <span class="sep"></span><button class="chip" id="econ" aria-pressed="${SET.econ}" title="OpenAlex 和 Semantic Scholar 只返回${fieldName()}领域">只看${fieldName()}</button><a class="chip ghost-chip" href="#/sources">更多资源 →</a></div>
       <p class="hint">${esc(SOURCES[SET.srcs]?.desc||"")}。${SET.srcs==="openalex"&&!(SET.oaKey||SET.proxy)?`未填写 OpenAlex Key 时额度很少，失败会自动改用 Crossref。<a href="#/settings">去设置填写（免费）</a>`:""}</p>`}
   </div>
   <div class="s-grid">
@@ -129,7 +129,7 @@ async function renderOnline(){
   if(!res){meta.innerHTML="";box.innerHTML=`<div class="empty"><h4>在线检索没有成功</h4><p>${esc(note)}</p><div class="empty-acts"><a class="btn primary" href="#/settings">打开设置</a></div>${outLinks({title:q})}</div>`;return;}
   const list=res.list.filter(p=>p.title);
   putCache(list.filter(p=>!inShelf(p.id)));
-  meta.innerHTML=`<span class="num">${res.total!=null?`约 ${(+res.total).toLocaleString()} 篇，`:""}显示前 ${list.length} 篇</span><span>数据来源 ${SOURCES[key].name}${SET.econ&&(key==="openalex"||key==="s2")?" · 仅经济学":""}</span>`;
+  meta.innerHTML=`<span class="num">${res.total!=null?`约 ${(+res.total).toLocaleString()} 篇，`:""}显示前 ${list.length} 篇</span><span>数据来源 ${SOURCES[key].name}${SET.econ&&(key==="openalex"||key==="s2")?" · 仅"+fieldName():""}</span>`;
   box.innerHTML=(note?`<p class="src-note">${esc(note)}</p>`:"")+(list.length?list.map(p=>resultCard(p,q,true)).join(""):`<div class="empty"><h4>没有找到结果</h4><p>换个关键词或换一个数据源试试，英文关键词通常结果更多。</p>${outLinks({title:q})}</div>`);
   box.querySelectorAll("[data-import]").forEach(b=>b.onclick=async()=>{b.disabled=true;b.textContent="导入中…";const p=await importAny(P[b.dataset.import]);toast(`已导入：${p.title}`);renderOnline();});
 }
@@ -138,9 +138,9 @@ function recoBlock(){
   return `<div class="aside-block"><h2 class="section-label">为你推荐<a href="#/graph">在关系网中查看</a></h2><ul class="recent">${rs.map(({p,r})=>`
     <li><a href="#/lineage/${esc(p.id)}">${esc(p.title)}</a>
     <div class="why">${esc(r.why[0]||"")}${r.why.length>1?`；${esc(r.why[1])}`:""}</div>
-    <div class="meta"><span class="mono small-m">${yr(p)} · ${fmt(p.cites)} 引用</span><button class="btn ghost sm" data-add="${esc(p.id)}">${icon("plus")}加入书架</button></div></li>`).join("")}</ul></div>`;
+    <div class="meta"><span class="mono small-m">${yr(p)} · ${fmt(p.cites)} 引用</span><button class="btn ghost sm" data-add="${esc(p.id)}">${icon("bookmark")}想看</button></div></li>`).join("")}</ul></div>`;
 }
-function bindReco(){document.querySelectorAll("[data-add]").forEach(b=>b.onclick=()=>{addToShelf(b.dataset.add);toast("已加入书架："+P[b.dataset.add].title);route();});}
+function bindReco(){document.querySelectorAll("[data-add]").forEach(b=>b.onclick=()=>{addToShelf(b.dataset.add);toast("已加入想看："+P[b.dataset.add].title);route();});}
 function recentBlock(){
   const ids=Object.entries(SHELF).filter(([id,s])=>s.st==="reading"&&P[id]).map(([id])=>id).slice(0,4);if(!ids.length)return "";
   return `<div class="aside-block"><h2 class="section-label">继续阅读<a href="#/shelf">书架</a></h2><ul class="recent">${ids.map(id=>{const p=P[id],s=SHELF[id];return `
@@ -163,15 +163,15 @@ function decadeChart(ids){
   const ks=Object.keys(c).sort();if(!ks.length)return "";const mx=Math.max(...Object.values(c));
   return `<div class="stat dec"><div class="stat-h"><span>年代分布</span></div><div class="decs">${ks.map(k=>`<div class="dcol" title="${k} 年代：${c[k]} 篇"><span class="num">${c[k]}</span><i style="height:${Math.round(8+48*c[k]/mx)}px"></i><small>${String(k).slice(2)}s</small></div>`).join("")}</div></div>`;
 }
-function spine(id){
+function book(id,i){
   const p=P[id],s=SHELF[id],pr=pagerank(),sc=SCORES[id];
-  const imp=sc?sc.overall/10:pr.score[id];const h=Math.round(150+80*Math.sqrt(imp));
-  const keys=topicKeys(),t=(p.tags||[])[0],ci=keys.indexOf(t);
-  const col=ci>=0&&ci<6?`var(--c${ci+1})`:"var(--faint)";
-  const short=p.title.replace(/^The /,"").split(/[:：]/)[0];
-  return `<a class="spine st-${s.st}" href="#/read/${esc(id)}" style="--h:${h}px;--sc:${col};--pg:${s.pg}%" title="${esc(p.title)}（${yr(p)}）· ${STLABEL[s.st]} ${s.pg}%${sc?` · AI ${sc.overall}`:""}">
-    <span class="sp-top"></span><span class="sp-t">${esc(short.length>48?short.slice(0,46)+"…":short)}</span>
-    <span class="sp-a">${esc((p.authors||"").split(",")[0].split(" ").pop())}</span>${sc?`<span class="sp-s num">${sc.overall.toFixed(1)}</span>`:""}<span class="sp-y mono">${String(yr(p)).slice(-2)==="—"?"—":"'"+String(yr(p)).slice(-2)}</span></a>`;
+  const imp=sc?sc.overall/10:pr.score[id];const w=Math.round(70+30*Math.sqrt(imp));
+  const keys=topicKeys(),ci=keys.indexOf((p.tags||[])[0]);const col=ci>=0&&ci<6?`var(--c${ci+1})`:"var(--faint)";
+  const off=((id.length*7+i*13)%5-2)*4;
+  return `<a class="book st-${s.st}" href="#/read/${esc(id)}" style="--w:${w}%;--sc:${col};--pg:${s.pg};--off:${off}px" title="${esc(p.title)}">
+    <span class="bk-t">${esc(p.title)}</span>
+    <span class="bk-m"><span>${esc((p.authors||"").split(",")[0].split(" ").pop())} · ${yr(p)}</span><span class="bk-st">${STLABEL[s.st]}${s.st==="reading"?` ${s.pg}%`:""}</span>${sc?`<span class="bk-s num" title="AI 评分">${sc.overall.toFixed(1)}</span>`:""}</span>
+    <span class="bk-pg"></span></a>`;
 }
 function viewShelf(){
   const all=Object.keys(SHELF).filter(id=>P[id]);
@@ -181,9 +181,9 @@ function viewShelf(){
   const unscored=all.filter(id=>!SCORES[id]).length;
   const groups=colFilter==="all"?[...COLS.map(c=>({name:c.name,ids:ids.filter(id=>(SHELF[id].cols||[]).includes(c.id))})),{name:"未归入专题",ids:ids.filter(id=>!(SHELF[id].cols||[]).length)}].filter(g=>g.ids.length):[{name:(COLS.find(c=>c.id===colFilter)||{}).name,ids}];
   $("#view").innerHTML=`
-  <div class="toolbar"><div><h1 class="h1">书架</h1><p class="sub">收藏的论文按专题上架。书脊越高越重要（有 AI 评分时按评分，否则按引用网络核心度），颜色表示学科，底部填充表示阅读进度。</p></div>
+  <div class="toolbar"><div><h1 class="h1">书架</h1><p class="sub">每个专题是一摞书。书越长越重要（有 AI 评分时按评分，否则按引用网络核心度），书脊颜色表示学科，底部细线表示阅读进度。</p></div>
     <div class="tb-acts"><button class="btn" id="add-open">${icon("plus")}添加文献</button>${unscored?`<button class="btn" id="batch">${icon("gauge")}AI 评分（${unscored} 篇未评）</button>`:""}
-    <div class="seg" id="vseg"><button data-v="spine" aria-pressed="${shelfView==="spine"}">书脊</button><button data-v="table" aria-pressed="${shelfView==="table"}">表格</button></div></div></div>
+    <div class="seg" id="vseg"><button data-v="spine" aria-pressed="${shelfView==="spine"}">书堆</button><button data-v="table" aria-pressed="${shelfView==="table"}">表格</button></div></div></div>
   <div class="kpis">
     <div class="stat"><div class="stat-h"><span>收藏</span><b class="num">${all.length}</b><small>篇论文</small></div>
       <div class="stack">${["done","reading","todo"].map(k=>`<i class="st-${k}" style="flex:${n(k)||0.0001}" title="${STLABEL[k]} ${n(k)}"></i>`).join("")}</div>
@@ -208,8 +208,7 @@ function viewShelf(){
       <p class="hint small-m">悬停专题可重命名或删除。删除专题不会删除论文。</p>
     </nav>
     <div>${!ids.length?`<div class="table-wrap"><div class="empty"><h4>这一栏还是空的</h4><p>点右上角“添加文献”，或在检索结果里导入。</p></div></div>`:
-      shelfView==="spine"?`<div class="shelves">${groups.map(g=>`<section class="shelf-row"><h3>${esc(g.name)} <span class="num">${g.ids.length}</span></h3><div class="spines">${g.ids.map(spine).join("")}</div><div class="plank"></div></section>`).join("")}
-        <div class="spine-legend">${topicKeys().slice(0,6).map((t,i)=>`<span><i style="background:var(--c${i+1})"></i>${esc(t)}</span>`).join("")}<span><i class="lg-top st-reading"></i>在读</span><span><i class="lg-top st-done"></i>已读</span></div></div>`
+      shelfView==="spine"?`<div class="spine-legend">${topicKeys().slice(0,6).map((t,i)=>`<span><i style="background:var(--c${i+1})"></i>${esc(t)}</span>`).join("")}</div><div class="stacks">${groups.map(g=>`<section class="stack-col"><h3>${esc(g.name)} <span class="num">${g.ids.length} 本</span></h3><div class="pile">${g.ids.slice().sort((a,b)=>(P[b].year||0)-(P[a].year||0)).map(book).join("")}</div><div class="plank"></div></section>`).join("")}</div>`
       :`<div class="table-wrap"><table><thead><tr><th>论文</th><th>年份</th><th>状态</th><th>进度</th><th>专题</th><th class="r">AI 评分</th><th class="r">核心度</th><th class="r">引用</th><th>PDF</th><th><span class="sr">操作</span></th></tr></thead><tbody>
       ${ids.map(id=>{const p=P[id],s=SHELF[id],sc=SCORES[id];return `<tr data-id="${esc(id)}">
         <td class="t">${esc(p.title)}<small>${esc((p.authors||"").split(",")[0])}${(p.authors||"").includes(",")?" 等":""} · ${esc(p.venue||"")}</small></td>
@@ -264,7 +263,7 @@ function paperContext(id){
   const p=P[id],page=$("#page");let text=page?page.innerText:"";text=text.replace(/\n{3,}/g,"\n\n").slice(0,14000);
   const up=(p.refs||[]).filter(x=>P[x]).map(x=>`《${P[x].title}》(${yr(P[x])})`).slice(0,12).join("；");
   const down=citers(id).map(x=>`《${P[x].title}》(${yr(P[x])})`).slice(0,12).join("；");
-  return `你是一位耐心、严谨的经济学论文阅读助教。用中文回答；先给一句话结论，再分点解释；遇到模型和公式要说明每个变量的经济含义，必要时给出直觉和现实例子；可以联系相关文献，但不要编造引用或数据，论文中没有的内容要明确说“原文未提及”。${p.mine?"这是读者自己写的文章，回答时可以指出论证漏洞并给出修改建议。":""}
+  return `你是一位耐心、严谨的${fieldName()}论文阅读助教。用中文回答；先给一句话结论，再分点解释；遇到模型和公式要说明每个变量的经济含义，必要时给出直觉和现实例子；可以联系相关文献，但不要编造引用或数据，论文中没有的内容要明确说“原文未提及”。${p.mine?"这是读者自己写的文章，回答时可以指出论证漏洞并给出修改建议。":""}
 
 【论文】${p.title}
 【作者】${p.authors}
@@ -275,10 +274,16 @@ function paperContext(id){
 【当前页面文本（可能不完整）】
 ${text}`;
 }
+let TABS=(SET.tabs||[]).filter(k=>P[k]);
+function closeTab(id){const i=TABS.indexOf(id);if(i<0)return;TABS.splice(i,1);SET.tabs=TABS;saveSet();
+  if(curPaper===id&&location.hash.startsWith("#/read/")){const nx=TABS[Math.min(i,TABS.length-1)];location.hash=nx?"#/read/"+nx:"#/read";}
+  else if(location.hash.startsWith("#/read"))route();}
 async function viewRead(id){
   const p=P[id];if(!p)return notFound();
-  curPaper=id;SET.lastRead=id;saveSet();$("#nav-read").href="#/read/"+id;
+  curPaper=id;SET.lastRead=id;
+  if(!TABS.includes(id)){TABS.push(id);if(TABS.length>8)TABS.shift();}SET.tabs=TABS;saveSet();
   if(!SHELF[id])addToShelf(id,"reading");
+  SHELF[id].at=Date.now();if(SHELF[id].st==="todo")SHELF[id].st="reading";saveShelf();
   const body=BODY[id];
   $("#view").innerHTML=`
   <div class="reader">
@@ -295,7 +300,8 @@ async function viewRead(id){
     <div class="r-stage" id="stage">
       <div class="r-bar">
         <button class="btn ghost icon-only" data-toggle="outlineC" title="收起/展开目录栏" aria-label="收起或展开目录栏">${icon("panel-l")}</button>
-        <span class="ttl">${esc(p.title)}</span>
+        <div class="rtabs" role="tablist" aria-label="打开的论文">${TABS.map(k=>`<div class="rtab${k===id?" on":""}" role="tab" aria-selected="${k===id}"><a href="#/read/${esc(k)}" title="${esc(P[k].title)}">${esc(shortTitle(P[k]))}</a><button class="iconbtn" data-close="${esc(k)}" aria-label="关闭 ${esc(shortTitle(P[k]))}" title="关闭">${icon("x")}</button></div>`).join("")}
+          <a class="rtab add" href="#/read" title="回到阅览台" aria-label="回到阅览台">${icon("plus")}</a></div>
         <label class="btn ghost" title="导入本地 PDF 到这篇论文">${icon("up")}<span class="hide-s">导入 PDF</span><input type="file" id="pdf-in" accept="application/pdf" hidden></label>
         <a class="btn ghost" href="#/lineage/${esc(id)}">${icon("lineage")}<span class="hide-s">脉络</span></a>
         ${dlBtn(p,"下载 PDF")}
@@ -339,6 +345,8 @@ async function viewRead(id){
   $("#ntext").onkeydown=e=>{if(e.key==="Enter"&&(e.metaKey||e.ctrlKey)){e.preventDefault();$("#composer").requestSubmit();}};
   $("#stopbtn").onclick=()=>aiCtrl&&aiCtrl.abort();
   $("#ntog").onclick=()=>$("#rnotes").classList.toggle("open");
+  v.querySelectorAll("[data-close]").forEach(b=>b.onclick=e=>{e.preventDefault();closeTab(b.dataset.close);});
+  const on=v.querySelector(".rtab.on");if(on)on.scrollIntoView({block:"nearest",inline:"nearest"});
   $("#pdf-in").onchange=async e=>{try{await importLocalPdf(e.target.files[0],id);toast("PDF 已导入");viewRead(id);}catch(err){toast(err.message)}};
   const st=$("#stage");st.onscroll=()=>{const pg=Math.round(100*st.scrollTop/Math.max(1,st.scrollHeight-st.clientHeight));if(SHELF[id]&&pg>SHELF[id].pg){SHELF[id].pg=pg;clearTimeout(st._t);st._t=setTimeout(saveShelf,600);}
     let cur=null;st.querySelectorAll(".page h2,.page h3,.pdfpage").forEach(h=>{if(h.getBoundingClientRect().top<160)cur=h.id;});
@@ -457,7 +465,7 @@ $("#seltool").onclick=e=>{const b=e.target.closest("button");if(!b)return;const 
   if(b.dataset.act==="tr"){translate(q,selRect);return;}
   getSelection().removeAllRanges();
   if(b.dataset.act==="hl")addNote(curPaper,q,"（仅高亮）","高亮");
-  else if(b.dataset.act==="ask"){$("#rnotes").classList.add("open");if(UI.notesC)toggleUI("notesC");if(aiReady())askAI("请解释这段话：它在说什么、背后的经济学直觉是什么、需要哪些背景知识？",q);else setTab("ai");}
+  else if(b.dataset.act==="ask"){$("#rnotes").classList.add("open");if(UI.notesC)toggleUI("notesC");if(aiReady())askAI("请解释这段话：它在说什么、背后的直觉是什么、需要哪些背景知识？",q);else setTab("ai");}
   else{pendingQuote=q;if(UI.notesC)toggleUI("notesC");setTab("notes");$("#rnotes").classList.add("open");$("#qhint").textContent="已引用所选文字";$("#ntext").focus();}
 };
 let trCtrl=null;
@@ -467,7 +475,7 @@ async function translate(text,rect){
     let top=rect?rect.bottom+10:120;const ph=pop.offsetHeight||200;if(top+ph>innerHeight-12&&rect)top=Math.max(64,rect.top-ph-10);pop.style.left=left+"px";pop.style.top=top+"px";};
   const g=`https://translate.google.com/?sl=auto&tl=zh-CN&text=${encodeURIComponent(text)}&op=translate`,dl=`https://www.deepl.com/translator#en/zh/${encodeURIComponent(text)}`;
   pop.innerHTML=`<div class="tp-h"><b>${word?"词义":"翻译"}</b><span class="tp-src">${esc(text.length>120?text.slice(0,118)+"…":text)}</span><button class="iconbtn" id="tp-x" aria-label="关闭">${icon("x")}</button></div>
-    <div class="tp-b" id="tp-b">${aiReady()?`<span class="typing">翻译中…</span>`:`<p class="hint">连接 AI 后可在这里直接翻译，词语还会给出经济学语境下的释义。现在可以先用外部翻译：</p>`}</div>
+    <div class="tp-b" id="tp-b">${aiReady()?`<span class="typing">翻译中…</span>`:`<p class="hint">连接 AI 后可在这里直接翻译，词语还会给出${fieldName()}语境下的释义。现在可以先用外部翻译：</p>`}</div>
     <div class="tp-f"><a href="${esc(g)}" target="_blank" rel="noopener">Google 翻译</a><a href="${esc(dl)}" target="_blank" rel="noopener">DeepL</a><span class="grow"></span>${aiReady()?`<button class="btn sm" id="tp-copy" disabled>复制</button><button class="btn sm primary" id="tp-save" disabled>存为笔记</button>`:`<a class="btn sm primary" href="#/settings">连接 AI</a>`}</div>`;
   pop.classList.add("on");place();
   $("#tp-x").onclick=closeTr;
@@ -482,6 +490,147 @@ async function translate(text,rect){
 }
 function closeTr(){$("#tpop").classList.remove("on");if(trCtrl){trCtrl.abort();trCtrl=null;}}
 document.addEventListener("mousedown",e=>{if($("#tpop").classList.contains("on")&&!e.target.closest("#tpop,#seltool"))closeTr();});
+
+
+/* ================= 视图：阅览台 ================= */
+let exploreSet=null,exploreOnlineRes=null;
+function hubCard(p,extra,cls=""){
+  const s=SHELF[p.id];
+  return `<article class="hcard ${cls}"><div class="callno mono">${[esc((p.authors||"").split(",")[0]),yr(p),esc(p.venue||"")].filter(Boolean).join('<span class="dot"></span>')}</div>
+    <h3><a href="#/read/${esc(p.id)}">${esc(p.title)}</a></h3>${extra||""}
+    <div class="hc-acts">${s?`<span class="status ${s.st}">${STLABEL[s.st]}${s.st==="reading"?` ${s.pg}%`:""}</span>`:`<button class="btn ghost sm" data-want="${esc(p.id)}">${icon("bookmark")}想看</button>`}
+      <a class="btn ghost sm" href="#/lineage/${esc(p.id)}">${icon("lineage")}脉络</a><a class="btn sm primary" href="#/read/${esc(p.id)}">${icon("book")}阅读</a></div></article>`;
+}
+function viewHub(){
+  const all=Object.keys(SHELF).filter(k=>P[k]);
+  const recent=all.filter(k=>SHELF[k].st==="reading"||SHELF[k].at).sort((a,b)=>(SHELF[b].at||SHELF[b].added||0)-(SHELF[a].at||SHELF[a].added||0)).slice(0,6);
+  const want=all.filter(k=>SHELF[k].st==="todo").sort((a,b)=>(SHELF[b].added||0)-(SHELF[a].added||0));
+  if(!exploreSet)exploreSet=exploreSample(3);
+  const last=recent[0]&&P[recent[0]];
+  $("#view").innerHTML=`
+  <div class="toolbar"><div><h1 class="h1">阅览台</h1><p class="sub">从这里继续读、挑下一篇，或者沿着引用网络随便走走。打开的论文会以标签页形式留在阅读器顶部，随时可以关闭。</p></div>
+    <div class="tb-acts"><a class="btn ghost" href="#/welcome" title="回答几个问题，重新生成入门书架">${icon("compass")}研究方向：${fieldName()}</a><a class="btn" href="#/search">${icon("search")}找新论文</a></div></div>
+  ${last?`<a class="continue" href="#/read/${esc(last.id)}"><span class="c-l">继续阅读</span><b>${esc(last.title)}</b><span class="c-m">${esc(last.authors.split(",")[0])} · ${yr(last)} · 已读 ${SHELF[last.id].pg}% · ${NOTES.filter(n=>n.paper===last.id).length} 条笔记</span><span class="bar big"><i style="width:${SHELF[last.id].pg}%"></i></span></a>`:""}
+  ${TABS.length?`<div class="opentabs"><span class="small-m">已打开</span>${TABS.map(k=>`<span class="pchip"><a href="#/read/${esc(k)}">${esc(shortTitle(P[k]).slice(0,32))}</a><button class="iconbtn" data-close="${esc(k)}" aria-label="关闭">${icon("x")}</button></span>`).join("")}<button class="linkbtn" id="closeall">全部关闭</button></div>`:""}
+  <div class="hub">
+    <section class="hsec"><h2 class="section-label">最近阅读<a href="#/shelf">书架</a></h2>
+      ${recent.length?`<div class="hlist">${recent.slice(last?1:0).map(k=>`<a class="hrow" href="#/read/${esc(k)}"><span class="hr-t">${esc(P[k].title)}</span><span class="pgline"><span class="bar"><i style="width:${SHELF[k].pg}%"></i></span><span class="num small-m">${SHELF[k].pg}%</span></span></a>`).join("")||`<p class="hint">只有上面这一篇。</p>`}</div>`:`<p class="hint">还没有开始读的论文。</p>`}</section>
+    <section class="hsec"><h2 class="section-label">想看 <span class="num small-m">${want.length}</span><a href="#/shelf">管理</a></h2>
+      ${want.length?`<div class="hlist">${want.slice(0,6).map(k=>`<a class="hrow" href="#/read/${esc(k)}"><span class="hr-t">${esc(P[k].title)}</span><span class="small-m">${esc(P[k].authors.split(",")[0].split(" ").pop())} ${yr(P[k])}${SCORES[k]?` · AI ${SCORES[k].overall.toFixed(1)}`:""}</span></a>`).join("")}</div>`:`<p class="hint">在任何论文卡片上点“想看”，就会出现在这里。</p>`}</section>
+    <section class="hsec wide"><h2 class="section-label">自由探索<span class="hs-acts"><button class="linkbtn" id="reroll">换一批</button>${SET.oaKey||SET.proxy?`<button class="linkbtn" id="exonline">在线发现</button>`:""}</span></h2>
+      <p class="hint">从你的书架出发，沿引用网络走一步，随机遇见几篇还没读过的论文。</p>
+      <div class="hgrid">${exploreSet.map(x=>hubCard(x.p,x.via?`<p class="why">${x.dir==="up"?"被":"引用了"}你书架里的《${esc(shortTitle(P[x.via]))}》${x.dir==="up"?"引用":""}</p>`:`<p class="why">来自知识库</p>`,"ex")).join("")}</div>
+      <div id="exres"></div></section>
+    <section class="hsec wide"><h2 class="section-label">AI 推荐<span class="hs-acts"><button class="linkbtn" id="airec">${AIREC?"重新生成":"生成推荐"}</button></span></h2>
+      <div id="airecbox">${aiRecHTML()}</div></section>
+  </div>`;
+  bindHub();
+}
+function aiRecHTML(){
+  if(!AIREC) return aiReady()?`<p class="hint">让 AI 读一遍你的书架，从关系网里挑出最适合下一步读的论文，并给出几个值得探索的方向。</p>`:`<p class="hint">需要先在<a href="#/settings">设置</a>中连接 AI。也可以看检索页右侧基于引用网络的“为你推荐”。</p>`;
+  return `<div class="hgrid">${AIREC.picks.map(x=>hubCard(P[x.id],`<p class="why ai">${esc(x.reason)}</p>`,"ai")).join("")}</div>
+    ${AIREC.directions.length?`<h3 class="dh">值得探索的方向</h3><div class="dirs">${AIREC.directions.map(d=>`<button class="dir-btn" data-q="${esc(d.query)}"><b>${esc(d.title)}</b><span>${esc(d.why)}</span><small class="mono">${esc(d.query)} →</small></button>`).join("")}</div>`:""}
+    <p class="hint small-m">生成于 ${new Date(AIREC.ts).toLocaleString()} · 模型 ${esc(SET.aiModel)}</p>`;
+}
+function bindHub(){
+  const v=$("#view");
+  v.querySelectorAll("[data-close]").forEach(b=>b.onclick=()=>{closeTab(b.dataset.close);viewHub();});
+  if($("#closeall"))$("#closeall").onclick=()=>{TABS=[];SET.tabs=[];saveSet();viewHub();};
+  v.querySelectorAll("[data-want]").forEach(b=>b.onclick=()=>{addToShelf(b.dataset.want,"todo");toast("已加入想看");viewHub();});
+  $("#reroll").onclick=()=>{exploreSet=exploreSample(3);viewHub();};
+  if($("#exonline"))$("#exonline").onclick=async e=>{const b=e.currentTarget;b.textContent="发现中…";
+    try{const r=await exploreOnline();$("#exres").innerHTML=`<h3 class="dh">从《${esc(shortTitle(r.seed))}》出发，在 OpenAlex 发现</h3><div class="hgrid">${r.list.map(p=>hubCard(p,`<p class="why">${fmt(p.cites)} 次引用</p>`,"ex")).join("")||'<p class="hint">没有找到新的论文。</p>'}</div>`;bindHub();}
+    catch(err){toast(err.message);}b.textContent="在线发现";};
+  $("#airec").onclick=async e=>{if(!aiReady()){location.hash="#/settings";return;}const b=e.currentTarget;b.textContent="AI 正在挑选…";b.disabled=true;
+    try{await aiRecommend();$("#airecbox").innerHTML=aiRecHTML();bindHub();b.textContent="重新生成";}catch(err){toast(err.message);b.textContent="重试";}b.disabled=false;};
+  v.querySelectorAll(".dir-btn").forEach(b=>b.onclick=()=>{sState.src="online";sState.q=b.dataset.q;location.hash="#/search/"+encodeURIComponent(b.dataset.q);});
+}
+
+
+/* ================= 视图：新用户引导 ================= */
+const WZ={step:1,a:{role:"",picked:"",want:"",base:"",goal:""},res:null,keepSeed:null,busy:false};
+const ROLES=["本科生","硕士生","博士生","教师 / 研究者","从业者","兴趣自学"],GOALS=["写毕业论文","做研究 / 发论文","备考 / 课程","系统了解一个领域","工作需要"];
+const POPULAR=[20,14,33,32,17,26,27,28,31,22,23,12];
+function viewWelcome(){
+  const a=WZ.a,st=WZ.step,chips=(list,key)=>list.map(x=>`<button class="chip" data-k="${key}" data-v="${esc(x)}" aria-pressed="${a[key]===x}">${esc(x)}</button>`).join("");
+  $("#view").innerHTML=`<div class="wz">
+  <div class="wz-steps">${["关于你","连接服务","AI 分析","生成书架"].map((t,i)=>`<span class="${i+1===st?"on":i+1<st?"done":""}"><i class="num">${i+1}</i>${t}</span>`).join("")}</div>
+  ${st===1?`<section class="wz-card">
+    <h1 class="h1">你想读哪个方向的论文？</h1><p class="sub">回答几个问题，creading 会帮你归纳学科、拆出几个子方向，并从 OpenAlex 找来各方向的高被引论文，作为你的入门书架。之后随时可以在设置里重新设定。</p>
+    <div class="wz-q"><b>你的身份</b><div class="filters">${chips(ROLES,"role")}</div></div>
+    <div class="wz-q"><b>大致学科 <span class="small-m">（可选，不确定就跳过）</span></b><div class="filters">${POPULAR.map(id=>{const f=FIELDS.find(x=>x.id===id);return `<button class="chip" data-k="picked" data-v="${f.zh}" aria-pressed="${a.picked===f.zh}">${f.zh}</button>`;}).join("")}<select id="wz-more" aria-label="更多学科"><option value="">更多学科…</option>${FIELDS.filter(f=>!POPULAR.includes(f.id)).map(f=>`<option ${a.picked===f.zh?"selected":""}>${f.zh}</option>`).join("")}</select></div></div>
+    <div class="wz-q"><label for="wz-want"><b>具体想学什么？</b> <span class="small-m">越具体越好，中英文都可以</span></label><textarea id="wz-want" rows="3" placeholder="例如：平台经济里的反垄断问题，尤其是数据和网络效应怎么影响竞争">${esc(a.want)}</textarea></div>
+    <div class="wz-q"><label for="wz-base"><b>已有基础</b> <span class="small-m">（可选）读过的书、上过的课、会的方法</span></label><textarea id="wz-base" rows="2" placeholder="例如：学过中级微观和计量，读过《产业组织理论》">${esc(a.base)}</textarea></div>
+    <div class="wz-q"><b>主要目标</b><div class="filters">${chips(GOALS,"goal")}</div></div>
+    <div class="wz-nav"><button class="btn ghost" id="wz-skip">跳过，先用示例库看看</button><button class="btn primary" id="wz-next">下一步</button></div>
+  </section>`:""}
+  ${st===2?`<section class="wz-card">
+    <h1 class="h1">连接两个服务</h1><p class="sub">AI 负责理解你的兴趣；OpenAlex 负责找真实存在的论文（不会让 AI 编书单）。Key 只保存在这台设备的浏览器里，两个都可以稍后再填。</p>
+    <div class="wz-two">
+      <div class="wz-svc ${aiReady()?"ok":""}"><b>AI 模型 ${aiReady()?"✓ 已连接":""}</b><p class="hint">推荐 DeepSeek（deepseek-flash），在 platform.deepseek.com 创建 Key。</p>
+        <input id="wz-ai" type="password" placeholder="sk-…" value="${esc(SET.aiKey)}" aria-label="AI API Key"></div>
+      <div class="wz-svc ${SET.oaKey||SET.proxy?"ok":""}"><b>OpenAlex ${SET.oaKey||SET.proxy?"✓ 已连接":""}</b><p class="hint">免费。在 <a href="https://openalex.org/settings/api" target="_blank" rel="noopener">openalex.org/settings/api</a> 注册后复制 Key。</p>
+        <input id="wz-oa" type="password" placeholder="OpenAlex API Key" value="${esc(SET.oaKey)}" aria-label="OpenAlex API Key"></div>
+    </div>
+    <p class="hint">没有 AI 也能继续：会直接使用你选的学科，并把你填写的内容作为检索词。</p>
+    <div class="wz-nav"><button class="btn ghost" id="wz-back">上一步</button><button class="btn primary" id="wz-next">${aiReady()?"开始分析":"继续"}</button></div>
+  </section>`:""}
+  ${st===3?`<section class="wz-card">
+    <h1 class="h1">${WZ.busy?"正在分析你的兴趣…":"这是 AI 的理解，你可以修改"}</h1>
+    ${WZ.busy?`<div class="wz-busy"><span class="typing">AI 正在归纳学科和子方向</span></div>`:WZ.res?`
+    <p class="wz-sum">${esc(WZ.res.summary||"")}</p>
+    <div class="wz-q"><label for="wz-field"><b>学科</b></label><select id="wz-field">${FIELDS.map(f=>`<option value="${f.id}" ${f.id===WZ.res.field?"selected":""}>${f.zh}</option>`).join("")}</select>
+      <span class="small-m">${WZ.res.level?`建议起点：${esc(WZ.res.level)}`:""}</span></div>
+    <div class="wz-q"><b>子方向</b> <span class="small-m">每个子方向会成为书架上的一个专题；可以修改英文检索词</span>
+      <div class="sf-list">${WZ.res.subfields.map((x,i)=>`<div class="sf ${x.on?"":"off"}"><label class="sf-h"><input type="checkbox" data-sf="${i}" ${x.on?"checked":""}><b>${esc(x.name)}</b></label><p class="hint">${esc(x.why||"")}</p><input class="sf-q" data-sq="${i}" value="${esc(x.query)}" aria-label="${esc(x.name)} 的检索词"></div>`).join("")}
+      <button class="btn ghost sm" id="sf-add">${icon("plus")}添加子方向</button></div></div>
+    ${WZ.res.advice?`<div class="review"><h4>学习路径建议</h4><p>${esc(WZ.res.advice)}</p></div>`:""}`:`<p class="ai-err">${esc(WZ.err||"")}</p>`}
+    <div class="wz-nav"><button class="btn ghost" id="wz-back">上一步</button>${WZ.busy?"":`<button class="btn primary" id="wz-next">下一步</button>`}</div>
+  </section>`:""}
+  ${st===4?`<section class="wz-card">
+    <h1 class="h1">生成你的入门书架</h1>
+    <p class="sub">方向：<b>${esc(fieldName())}</b>。将为 ${WZ.res.subfields.filter(x=>x.on).length} 个子方向各找 3 篇高被引论文，放进“想看”。</p>
+    <label class="wz-check"><input type="checkbox" id="wz-keep" ${WZ.keepSeed?"checked":""}> 保留经济学示例库（27 篇经典与示例笔记）</label>
+    ${SET.oaKey||SET.proxy?"":`<p class="hint err">还没有 OpenAlex Key，无法自动找论文。会先建好专题，你可以稍后在检索中导入；或<button class="linkbtn" id="wz-back2">返回填写</button>。</p>`}
+    <div id="wz-log" class="wz-log"></div>
+    <div class="wz-nav"><button class="btn ghost" id="wz-back">上一步</button><button class="btn primary" id="wz-go">${SET.oaKey||SET.proxy?"生成书架":"完成设置"}</button></div>
+  </section>`:""}
+  </div>`;
+  bindWelcome();
+}
+function bindWelcome(){
+  const v=$("#view"),a=WZ.a;
+  v.querySelectorAll(".chip[data-k]").forEach(b=>b.onclick=()=>{a[b.dataset.k]=a[b.dataset.k]===b.dataset.v?"":b.dataset.v;viewWelcome();});
+  if($("#wz-more"))$("#wz-more").onchange=e=>{a.picked=e.target.value;};
+  const keep=()=>{if($("#wz-want"))a.want=$("#wz-want").value.trim();if($("#wz-base"))a.base=$("#wz-base").value.trim();
+    if($("#wz-ai")&&$("#wz-ai").value.trim()!==SET.aiKey){SET.aiKey=$("#wz-ai").value.trim();if(!SET.aiPreset)SET.aiPreset="deepseek";}
+    if($("#wz-oa"))SET.oaKey=$("#wz-oa").value.trim();
+    if(WZ.res){v.querySelectorAll("[data-sq]").forEach(i=>WZ.res.subfields[+i.dataset.sq].query=i.value.trim());if($("#wz-field"))WZ.res.field=+$("#wz-field").value;}
+    saveSet();counts();};
+  if($("#wz-skip"))$("#wz-skip").onclick=()=>{SET.onboarded=true;saveSet();location.hash="#/read";};
+  if($("#wz-back"))$("#wz-back").onclick=()=>{keep();WZ.step--;viewWelcome();};
+  if($("#wz-back2"))$("#wz-back2").onclick=()=>{WZ.step=2;viewWelcome();};
+  v.querySelectorAll("[data-sf]").forEach(c=>c.onchange=()=>{keep();WZ.res.subfields[+c.dataset.sf].on=c.checked;viewWelcome();});
+  if($("#sf-add"))$("#sf-add").onclick=()=>{keep();WZ.res.subfields.push({name:"新方向 "+(WZ.res.subfields.length+1),query:"",why:"",on:true});viewWelcome();};
+  if($("#wz-next"))$("#wz-next").onclick=async()=>{keep();
+    if(WZ.step===1){if(!a.want&&!a.picked){toast("至少选一个学科，或写一句想学什么");return;}WZ.step=2;viewWelcome();return;}
+    if(WZ.step===2){WZ.step=3;WZ.err="";
+      if(aiReady()){WZ.busy=true;viewWelcome();try{WZ.res=await aiProfile(a);}catch(e){WZ.err=e.message+"。已改用你的选择继续。";WZ.res=null;}WZ.busy=false;}
+      if(!WZ.res){const f=FIELDS.find(x=>x.zh===a.picked)||FIELDS[0];const parts=(a.want||f.en).split(/[,，、;；\n]/).map(x=>x.trim()).filter(Boolean).slice(0,4);
+        WZ.res={field:f.id,summary:a.want?`你想了解：${a.want}`:`方向：${f.zh}`,level:"",advice:"",subfields:parts.map(x=>({name:x.slice(0,12),query:/[一-鿿]/.test(x)?f.en:x,why:/[一-鿿]/.test(x)?"中文关键词在 OpenAlex 检索效果较差，建议改成英文":"",on:true}))};}
+      viewWelcome();return;}
+    if(WZ.step===3){SET.field=WZ.res.field;saveSet();if(WZ.keepSeed===null)WZ.keepSeed=WZ.res.field===20;WZ.step=4;viewWelcome();}
+  };
+  if($("#wz-keep"))$("#wz-keep").onchange=e=>{WZ.keepSeed=e.target.checked;};
+  if($("#wz-go"))$("#wz-go").onclick=async e=>{const b=e.currentTarget;b.disabled=true;
+    setSeedOff(!WZ.keepSeed);
+    const subs=WZ.res.subfields.filter(x=>x.on&&x.query);const log=$("#wz-log");
+    if(SET.oaKey||SET.proxy){try{const n=await buildStarter(subs,3,sf=>{log.insertAdjacentHTML("beforeend",`<p>正在检索「${esc(sf.name)}」：<span class="mono">${esc(sf.query)}</span></p>`);});
+        log.insertAdjacentHTML("beforeend",`<p class="ok-s">已加入 ${n} 篇论文 ✓</p>`);}catch(err){log.insertAdjacentHTML("beforeend",`<p class="ai-err">${esc(err.message)}</p>`);}}
+    else{subs.forEach(sf=>{if(!COLS.some(c=>c.name===sf.name))COLS.push({id:"c"+Date.now().toString(36)+Math.random().toString(36).slice(2,5),name:sf.name});});store.set("cols",COLS);}
+    SET.onboarded=true;SET.profile={a:WZ.a,res:WZ.res,ts:Date.now()};SET.econ=true;saveSet();AIREC=null;store.set("airec",null);exploreSet=null;rebuild();counts();
+    setTimeout(()=>{location.hash="#/shelf";},SET.oaKey||SET.proxy?900:0);};
+}
 
 /* ================= 视图：脉络（代际） ================= */
 let linSel=null;
@@ -563,7 +712,7 @@ function detailHTML(q,relTag,focus){
     <div class="d-score">${scoreBlock(q.id,true)}</div>
     <p class="d-sum">${esc(q.sum)}</p>
     <dl><dt>发表</dt><dd>${venueYear(q)}</dd><dt>编号</dt><dd class="mono">${esc(callno(q))}</dd><dt>书架</dt><dd>${inShelf(q.id)?STLABEL[SHELF[q.id].st]+(nn?` · ${nn} 条笔记`:""):"未收藏"}</dd></dl>
-    <div class="acts">${inShelf(q.id)?`<a class="btn primary" href="#/read/${esc(q.id)}">${icon("book")}阅读</a>`:`<button class="btn primary" data-add="${esc(q.id)}">${icon("plus")}加入书架</button>`}
+    <div class="acts">${inShelf(q.id)?`<a class="btn primary" href="#/read/${esc(q.id)}">${icon("book")}阅读</a>`:`<button class="btn primary" data-add="${esc(q.id)}">${icon("bookmark")}想看</button>`}
       ${q.id!==focus?`<a class="btn" href="#/lineage/${esc(q.id)}">${icon("target")}设为中心</a>`:""}${dlBtn(q)}</div>${outLinks(q,true)}`;
 }
 function renderDetail(focus){
@@ -578,7 +727,7 @@ function renderDetail(focus){
 let rzT;addEventListener("resize",()=>{clearTimeout(rzT);rzT=setTimeout(()=>{const m=location.hash.match(/^#\/lineage\/([^/]+)/);if(m&&P[decodeURIComponent(m[1])])drawEdges(generations(decodeURIComponent(m[1])),false);if(location.hash.startsWith("#/graph"))buildGraph();},150);});
 
 /* ================= 视图：关系网（论文 / 学者 / 学科） ================= */
-const G={mode:"paper",size:"core",color:"status",scope:"all",time:false,sel:null,q:""};
+const G={mode:"paper",size:"core",color:"status",scope:"near",cluster:false,time:false,sel:null,q:""};
 let sim=null;
 let _topics=null;function topicKeys(){if(_topics)return _topics;const c={};ALL().filter(p=>!p.oa||inShelf(p.id)).forEach(p=>{const t=(p.tags||[])[0];if(t)c[t]=(c[t]||0)+1});return _topics=Object.keys(c).sort((a,b)=>c[b]-c[a]);}
 const canonName=n=>{const s=SCHOLARS[n];return s&&s.alias?s.alias:n;};
@@ -610,8 +759,9 @@ async function viewGraph(){
   <div class="g-tools" id="gtools">
     ${G.mode==="paper"?`<label>大小 <select id="g-size"><option value="core">核心度（PageRank）</option><option value="ai">AI 评分</option><option value="cites">引用数</option><option value="rel">与我的书架关联</option></select></label>
     <label>着色 <select id="g-color"><option value="status">阅读状态</option><option value="topic">学科</option><option value="year">年代</option></select></label>
-    <label>范围 <select id="g-scope"><option value="all">全部已知文献</option><option value="mine">书架 + 推荐</option></select></label>
-    <button class="chip" id="g-time" aria-pressed="${G.time}">按年份横向排布</button>`:`<span class="hint">数据来自你的知识库：导入的论文越多，${G.mode==="person"?"学者":"学科"}网络越完整。</span>`}
+    <div class="seg" id="g-scope" role="group" aria-label="视野">${[["mine","我的书架"],["near","+ 引用邻居"],["all","+ 学科经典"]].map(([k,l])=>`<button data-sc="${k}" aria-pressed="${G.scope===k}">${l}</button>`).join("")}</div>
+    <button class="chip" id="g-cluster" aria-pressed="${G.cluster}">按学科聚拢</button>
+    <button class="chip" id="g-time" aria-pressed="${G.time}">按年份排布</button>`:`<span class="hint">数据来自你的知识库：导入的论文越多，${G.mode==="person"?"学者":"学科"}网络越完整。</span>`}
     <span class="grow"></span>
     <label class="g-find">${icon("search")}<span class="sr">在关系网中查找</span><input id="g-q" placeholder="查找${M[G.mode]}" value="${esc(G.q)}"></label>
   </div>
@@ -620,7 +770,13 @@ async function viewGraph(){
     <aside class="detail" id="gdetail" aria-live="polite">${rz("detail",-1,240,520,"详情栏宽度")}<div id="dbody"></div></aside>
   </div>`;
   $("#gmode").onclick=e=>{const b=e.target.closest("[data-m]");if(b){G.mode=b.dataset.m;G.sel=null;G.q="";viewGraph();}};
-  if(G.mode==="paper"){["size","color","scope"].forEach(k=>{const s=$("#g-"+k);s.value=G[k];s.onchange=()=>{G[k]=s.value;k==="color"?redrawGraphColors():buildGraph();};});
+  if(G.mode==="paper"){
+    $("#g-scope").onclick=async e=>{const b=e.target.closest("[data-sc]");if(!b)return;G.scope=b.dataset.sc;$("#g-scope").querySelectorAll("button").forEach(x=>x.setAttribute("aria-pressed",x===b));
+      if(G.scope==="all"&&!CACHE.some(p=>p.ctx)&&(SET.oaKey||SET.proxy)){toast(`正在从 OpenAlex 载入${fieldName()}高被引经典…`);try{const n=await loadClassics();toast(`已载入 ${n} 篇经典`);}catch(err){toast(err.message);}}
+      else if(G.scope==="all"&&!(SET.oaKey||SET.proxy))toast("填写 OpenAlex Key 后，“学科经典”会载入该学科被引最多的 100 篇论文");
+      buildGraph();};
+    $("#g-cluster").onclick=e=>{G.cluster=!G.cluster;e.currentTarget.setAttribute("aria-pressed",G.cluster);buildGraph();};
+    ["size","color"].forEach(k=>{const s=$("#g-"+k);s.value=G[k];s.onchange=()=>{G[k]=s.value;k==="color"?redrawGraphColors():buildGraph();};});
     $("#g-time").onclick=e=>{G.time=!G.time;e.currentTarget.setAttribute("aria-pressed",G.time);buildGraph();};}
   $("#g-q").oninput=e=>{G.q=e.target.value;markFind();};
   try{await loadScript(D3);}catch(e){$("#gload").innerHTML=`<h4>关系网组件加载失败</h4><p>${esc(e.message)}，请检查网络后刷新。</p>`;return;}
@@ -645,10 +801,13 @@ function buildGraph(){
   const box=$("#gbox");if(!box||!window.d3)return;if(sim)sim.stop();_topics=null;
   const d3=window.d3,pr=pagerank();let nodes,links;
   if(G.mode==="paper"){
-    const reco=new Set(recommend(6).map(x=>x.p.id));let list=ALL();if(G.scope==="mine")list=list.filter(p=>inShelf(p.id)||reco.has(p.id));
+    const reco=new Set(recommend(6).map(x=>x.p.id)),mineSet=new Set(Object.keys(SHELF).filter(k=>P[k]));let list;
+    if(G.scope==="mine")list=ALL().filter(p=>mineSet.has(p.id));
+    else if(G.scope==="near"){const s=new Set([...mineSet,...reco]);mineSet.forEach(k=>{(P[k].refs||[]).forEach(r=>{if(P[r])s.add(r)});citers(k).forEach(c=>s.add(c));});list=ALL().filter(p=>s.has(p.id));}
+    else list=ALL();
     const ids=new Set(list.map(p=>p.id)),maxC=Math.max(1,...list.map(p=>p.cites||0)),maxR=Math.max(1,...list.map(p=>relevance(p.id).score));
     const rOf=p=>{let k=G.size==="core"?pr.score[p.id]:G.size==="cites"?Math.log1p(p.cites||0)/Math.log1p(maxC):G.size==="ai"?(SCORES[p.id]?SCORES[p.id].overall/10:.05):inShelf(p.id)?.45:relevance(p.id).score/maxR;return 5+22*Math.sqrt(Math.max(0,k));};
-    nodes=list.map(p=>({id:p.id,p,label:shortTitle(p),r:rOf(p),cls:(reco.has(p.id)?" reco":"")+(inShelf(p.id)?" mine":"")}));
+    nodes=list.map(p=>{const m=mineSet.has(p.id);return {id:p.id,p,label:shortTitle(p),r:rOf(p)*(m?1:.72),cls:(reco.has(p.id)?" reco":"")+(m?" mine":" ctx")};});
     links=[];nodes.forEach(n=>(n.p.refs||[]).forEach(t=>{if(ids.has(t))links.push({source:n.id,target:t,w:1,kind:"cite"})}));
   }else{
     const gdata=G.mode==="person"?peopleGraph():fieldGraph();const mx=Math.max(1,...gdata.nodes.map(n=>G.mode==="person"?n.cites:n.papers.length));
@@ -667,17 +826,20 @@ function buildGraph(){
   const link=root.append("g").attr("class","glinks").selectAll("line").data(links).join("line").attr("class",d=>"k-"+d.kind).attr("stroke-width",d=>G.mode==="paper"?1:1+3*d.w/maxW);
   const node=root.append("g").selectAll("g").data(nodes).join("g").attr("class",d=>"gnode"+d.cls).attr("tabindex",0).attr("role","button").attr("aria-label",d=>d.label);
   const lblN=G.mode==="field"?99:G.mode==="person"?14:8,cut=[...nodes].sort((a,b)=>b.r-a.r)[Math.min(nodes.length-1,lblN-1)]?.r||0;
-  node.classed("lbl",d=>d.r>=cut);
+  node.classed("lbl",d=>G.mode==="paper"?(d.cls.includes("mine")&&nodes.length<60)||d.r>=cut:d.r>=cut);
   node.append("circle").attr("r",d=>d.r);
   node.append("text").attr("dy",d=>d.r+13).attr("text-anchor","middle").text(d=>d.label.length>28?d.label.slice(0,27)+"…":d.label);
   const years=nodes.map(n=>n.p?.year).filter(Boolean),x=d3.scaleLinear().domain([Math.min(...years,1930),Math.max(...years,2024)]).range([70,W-70]);
   const time=G.mode==="paper"&&G.time;
+  const clu=G.mode==="paper"&&G.cluster&&!time,ck=topicKeys().slice(0,6),R=Math.min(W,H)*.32;
+  const cpos=t=>{const i=ck.indexOf(t);if(i<0)return {x:W/2,y:H/2};const a=-Math.PI/2+i*2*Math.PI/ck.length;return {x:W/2+R*1.25*Math.cos(a),y:H/2+R*Math.sin(a)};};
+  if(clu){const cl=root.insert("g",":first-child").attr("class","clabels");ck.forEach(t=>{const c=cpos(t);cl.append("text").attr("x",c.x).attr("y",c.y-R*.42).attr("text-anchor","middle").text(t);});}
   sim=d3.forceSimulation(nodes).alphaDecay(.035)
     .force("link",d3.forceLink(links).id(d=>d.id).distance(d=>60+d.source.r+d.target.r).strength(G.mode==="paper"?.2:.35))
     .force("charge",d3.forceManyBody().strength(d=>-280-d.r*18))
     .force("collide",d3.forceCollide(d=>d.r+12))
-    .force("x",d3.forceX(d=>time&&d.p?.year?x(d.p.year):W/2).strength(time?.9:.05))
-    .force("y",d3.forceY(H/2).strength(time?.08:.06));
+    .force("x",d3.forceX(d=>time&&d.p?.year?x(d.p.year):clu?cpos((d.p?.tags||[])[0]).x:W/2).strength(time?.9:clu?.22:.05))
+    .force("y",d3.forceY(d=>clu?cpos((d.p?.tags||[])[0]).y:H/2).strength(time?.08:clu?.22:.06));
   const reduce=matchMedia("(prefers-reduced-motion: reduce)").matches;
   const tick=()=>{link.attr("x1",d=>d.source.x).attr("y1",d=>d.source.y)
       .attr("x2",d=>{if(G.mode!=="paper")return d.target.x;const dx=d.target.x-d.source.x,dy=d.target.y-d.source.y,l=Math.hypot(dx,dy)||1;return d.target.x-dx/l*(d.target.r+2)})
@@ -808,13 +970,13 @@ function viewWrite(id){
   $("#w-del").onclick=()=>{const i=IDEAS.indexOf(cur);IDEAS.splice(i,1);saveIdeas();location.hash="#/write";toastUndo("已删除",()=>{IDEAS.splice(i,0,cur);saveIdeas();location.hash="#/write/"+cur.id;});};
   $("#w-ai").onclick=async()=>{const box=$("#w-review");if(!aiReady()){box.innerHTML=`<p class="hint">需要先在<a href="#/settings">设置</a>中连接 AI。</p>`;return;}
     const ctx=(cur.papers||[]).filter(k=>P[k]).map(k=>`- ${P[k].title}（${P[k].authors}，${yr(P[k])}）：${P[k].sum}`).join("\n");let out="";box.innerHTML=`<div class="review"><h4>AI 点评</h4><div id="w-rv"><span class="typing">阅读中…</span></div></div>`;
-    try{await aiStream([{role:"system",content:"你是一位经济学研究生导师。阅读学生的想法或文稿，用中文给出简洁、具体、有建设性的反馈：1) 一句话概括其核心论点；2) 最值得发展的地方；3) 逻辑或识别上的主要漏洞；4) 建议补读的经典文献方向（不要编造具体文献信息）；5) 下一步可操作的建议。"},{role:"user",content:`标题：${cur.title}\n关联论文：\n${ctx||"无"}\n\n正文：\n${(cur.body||"").slice(0,12000)}`}],(d,k)=>{if(k==="text"){out+=d;$("#w-rv").innerHTML=md(out);}});}
+    try{await aiStream([{role:"system",content:`你是一位${fieldName()}方向的研究生导师。阅读学生的想法或文稿，用中文给出简洁、具体、有建设性的反馈：1) 一句话概括其核心论点；2) 最值得发展的地方；3) 逻辑或识别上的主要漏洞；4) 建议补读的经典文献方向（不要编造具体文献信息）；5) 下一步可操作的建议。`},{role:"user",content:`标题：${cur.title}\n关联论文：\n${ctx||"无"}\n\n正文：\n${(cur.body||"").slice(0,12000)}`}],(d,k)=>{if(k==="text"){out+=d;$("#w-rv").innerHTML=md(out);}});}
     catch(e){$("#w-rv").innerHTML=`<p class="ai-err">${esc(e.message)}</p>`;}};
 }
 
 /* ================= 视图：资源导航 ================= */
 const DIRECTORY=[
- {g:"经济学专库",items:[
+ {g:"经济学专库",econ:true,items:[
   ["RePEc / IDEAS","https://ideas.repec.org","经济学最大的开放文献索引，含工作论文、作者排名"],
   ["EconPapers","https://econpapers.repec.org","基于 RePEc 的经济学论文检索"],
   ["NBER Working Papers","https://www.nber.org/papers","美国国家经济研究局工作论文，前沿实证研究集中地"],
@@ -824,7 +986,7 @@ const DIRECTORY=[
   ["CEPR","https://cepr.org","欧洲经济政策研究中心讨论稿"],
   ["IMF eLibrary","https://www.elibrary.imf.org","国际货币基金组织报告与工作论文"],
   ["World Bank 开放知识库","https://openknowledge.worldbank.org","世界银行研究报告与政策论文"]]},
- {g:"经济数据",items:[
+ {g:"经济数据",econ:true,items:[
   ["FRED","https://fred.stlouisfed.org","圣路易斯联储经济数据库"],
   ["国家统计局","https://www.stats.gov.cn","中国官方统计数据"],
   ["World Bank Data","https://data.worldbank.org","世界发展指标"],
@@ -856,8 +1018,8 @@ const DIRECTORY=[
 ];
 function viewSources(){
   $("#view").innerHTML=`
-  <div class="toolbar"><div><h1 class="h1">学术资源</h1><p class="sub">以经济学为主的常用数据库、数据源与工具。标有“已接入”的可以直接在本站检索，其余在新标签页打开。</p></div></div>
-  ${DIRECTORY.map(d=>`<section class="dir-sec"><h2>${d.g}</h2><div class="dir-grid">${d.items.map(([n,u,desc,k])=>`
+  <div class="toolbar"><div><h1 class="h1">学术资源</h1><p class="sub">${curField().id===20?"以经济学为主的":""}常用数据库、数据源与工具。${curField().id!==20?`当前方向：${fieldName()}。`:""}标有“已接入”的可以直接在本站检索，其余在新标签页打开。</p></div></div>
+  ${DIRECTORY.filter(d=>!d.econ||curField().id===20).map(d=>`<section class="dir-sec"><h2>${d.g}</h2><div class="dir-grid">${d.items.map(([n,u,desc,k])=>`
     <a class="dir-card" href="${esc(u)}" target="_blank" rel="noopener"><b>${esc(n)}</b>${k?`<span class="tag on">已接入</span>`:""}<small>${esc(desc)}</small><span class="host mono">${esc(new URL(u).host.replace(/^www\./,""))}</span></a>`).join("")}</div></section>`).join("")}
   <p class="hint">需要机构订阅的数据库（如知网、EconLit），通过学校图书馆入口或校园网访问即可下载全文。</p>`;
 }
@@ -873,6 +1035,7 @@ async function viewSettings(){
         <button class="theme-card" data-theme-pick="${t.id}" role="radio" aria-checked="${SET.theme===t.id}">
           <span class="tc-prev" style="background:${t.sw[0]}"><i style="background:${t.sw[1]}"></i><i style="background:${t.sw[2]}"></i><i style="background:${t.sw[3]}"></i></span>
           <b>${t.name}</b><small>${t.desc}</small></button>`).join("")}</div>
+      <div class="field-row"><span class="hint">研究方向：<b>${fieldName()}</b></span><a class="btn sm" href="#/welcome">${icon("compass")}重新设定方向</a></div>
       <div class="field-row"><span class="hint">布局：</span><button class="btn sm" id="ui-reset">恢复默认栏宽</button><span class="hint">各侧栏边缘可以拖动调宽，双击收起。</span></div>
     </section>
     <section class="set-sec"><h2>文献数据源 · OpenAlex</h2>
@@ -942,8 +1105,9 @@ function route(){
   document.querySelectorAll("#nav a,.side-set").forEach(a=>a.setAttribute("aria-current",a.dataset.v===v?"page":"false"));
   if(v==="search")viewSearch(arg);
   else if(v==="shelf")viewShelf();
-  else if(v==="read")viewRead(arg||curPaper);
-  else if(v==="lineage")viewLineage(arg||"grossman1986");
+  else if(v==="read")arg?viewRead(arg):viewHub();
+  else if(v==="lineage"){const dft=arg||(P.grossman1986?"grossman1986":curPaper&&P[curPaper]?curPaper:Object.keys(SHELF).find(k=>P[k]));dft?viewLineage(dft):notFound();}
+  else if(v==="welcome")viewWelcome();
   else if(v==="graph")viewGraph();
   else if(v==="notes")viewNotes(arg);
   else if(v==="write")viewWrite(arg);
@@ -959,5 +1123,6 @@ addEventListener("keydown",e=>{if((e.metaKey||e.ctrlKey)&&e.key.toLowerCase()===
   if(e.key==="Escape"){$("#seltool").classList.remove("on");closeTr();const rn=$("#rnotes");if(rn)rn.classList.remove("open");}});
 $("#swatches").innerHTML=THEMES.map(t=>`<button class="sw" data-theme-pick="${t.id}" role="radio" aria-checked="${SET.theme===t.id}" aria-label="${t.name}主题" title="${t.name}" style="--a:${t.sw[0]};--b:${t.sw[1]}"></button>`).join("");
 $("#swatches").onclick=e=>{const b=e.target.closest("[data-theme-pick]");if(b)applyTheme(b.dataset.themePick);};
-$("#nav-read").href="#/read/"+curPaper;
-applyUI();applyTheme(SET.theme);counts();route();
+applyUI();applyTheme(SET.theme);counts();
+if(!SET.onboarded&&!STORED_SET.v&&!location.hash){SET.onboarded=false;location.hash="#/welcome";}
+route();

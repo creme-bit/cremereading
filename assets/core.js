@@ -219,38 +219,59 @@ async function srcFetch(name,direct,proxyPath,opts={}){
   if(!r.ok) throw new Error(`${name} 返回错误 ${r.status}`);
   return opts.text?r.text():r.json();
 }
+/* 在线检索：o = {sort:"rel"|"new"|"old"|"cites", from:年份, to:年份}，排序和年份筛选尽量交给数据库服务器完成 */
+const SORTS={rel:"相关度",new:"最新发表",cites:"引用最多",old:"最早发表"};
+const nowY=new Date().getFullYear();
+const mapCrossref=w=>{const au=(w.author||[]).map(a=>[a.given,a.family].filter(Boolean).join(" ")).filter(Boolean);const abs=stripTags(w.abstract);
+  return {id:"doi_"+slug(w.DOI),src:"crossref",doi:w.DOI,arxiv:null,year:w.issued?.["date-parts"]?.[0]?.[0]||null,venue:(w["container-title"]||[])[0]||"",
+    title:stripTags((w.title||[])[0])||"(无标题)",authors:au.slice(0,6).join(", ")+(au.length>6?", et al.":""),cites:w["is-referenced-by-count"]??null,
+    tags:(w.subject||[]).slice(0,2),refs:[],sum:abs?abs.slice(0,600):"Crossref 未提供摘要。",pdf:null};};
+const mapS2=w=>{const au=(w.authors||[]).map(a=>a.name);const ex=w.externalIds||{};
+  return {id:"s2_"+slug(w.paperId),src:"s2",doi:ex.DOI||null,arxiv:ex.ArXiv||null,year:w.year||null,venue:w.venue||"",title:w.title||"(无标题)",
+    authors:au.slice(0,6).join(", ")+(au.length>6?", et al.":""),cites:w.citationCount??null,tags:(w.fieldsOfStudy||[]).slice(0,2),refs:[],
+    sum:(w.tldr?.text?"TLDR："+w.tldr.text+" ":"")+((w.abstract||"").slice(0,500)||(w.tldr?"":"未提供摘要。")),pdf:safeUrl(w.openAccessPdf?.url)};};
 const SOURCES={
-  openalex:{name:"OpenAlex",desc:"2 亿余篇，全学科，含引用关系",async search(q){const pr={search:q,per_page:20,select:OA_SELECT};if(SET.econ)pr.filter=fieldFilter();const j=await oa("works",pr);return {total:j.meta?.count,list:(j.results||[]).map(mapWork)};}},
-  crossref:{name:"Crossref",desc:"DOI 注册机构，覆盖期刊与会议，无需 Key",async search(q){
+  openalex:{name:"OpenAlex",desc:"2 亿余篇，全学科，含引用关系",sorts:["rel","new","cites","old"],async search(q,o={}){
+    const pr={search:q,per_page:20,select:OA_SELECT};const f=[];if(SET.econ)f.push(fieldFilter());
+    if(o.from)f.push("from_publication_date:"+o.from+"-01-01");if(o.to)f.push("to_publication_date:"+o.to+"-12-31");if(f.length)pr.filter=f.join(",");
+    const so={new:"publication_date:desc",old:"publication_date:asc",cites:"cited_by_count:desc"}[o.sort];if(so)pr.sort=so;
+    const j=await oa("works",pr);return {total:j.meta?.count,list:(j.results||[]).map(mapWork)};}},
+  crossref:{name:"Crossref",desc:"DOI 注册机构，覆盖期刊与会议，无需 Key",sorts:["rel","new","cites","old"],async search(q,o={}){
     const u=new URL("https://api.crossref.org/works");u.searchParams.set("query",q);u.searchParams.set("rows","20");
     u.searchParams.set("select","DOI,title,author,issued,container-title,is-referenced-by-count,abstract,subject,link");if(SET.oaMail)u.searchParams.set("mailto",SET.oaMail);
-    const j=await srcFetch("Crossref",u.href,"/crossref/works"+u.search);const it=j.message?.items||[];
-    return {total:j.message?.["total-results"],list:it.map(w=>{const au=(w.author||[]).map(a=>[a.given,a.family].filter(Boolean).join(" ")).filter(Boolean);const abs=stripTags(w.abstract);
-      const pdf=(w.link||[]).find(l=>/pdf/i.test(l["content-type"]||"")&&/^https?:/.test(l.URL||""));
-      return {id:"doi_"+slug(w.DOI),src:"crossref",doi:w.DOI,arxiv:null,year:w.issued?.["date-parts"]?.[0]?.[0]||null,venue:(w["container-title"]||[])[0]||"",
-        title:stripTags((w.title||[])[0])||"(无标题)",authors:au.slice(0,6).join(", ")+(au.length>6?", et al.":""),cites:w["is-referenced-by-count"]??null,
-        tags:(w.subject||[]).slice(0,2),refs:[],sum:abs?abs.slice(0,600):"Crossref 未提供摘要。",pdf:null};})};}},
-  s2:{name:"Semantic Scholar",desc:"AI2 出品，计算机与生物医学强，带 TLDR",async search(q){
-    const u=new URL("https://api.semanticscholar.org/graph/v1/paper/search");u.searchParams.set("query",q);u.searchParams.set("limit","20");
-    u.searchParams.set("fields","title,authors,year,venue,citationCount,abstract,externalIds,openAccessPdf,tldr,fieldsOfStudy");if(SET.econ&&curField().s2)u.searchParams.set("fieldsOfStudy",curField().s2);
-    const j=await srcFetch("Semantic Scholar",u.href,"/s2/graph/v1/paper/search"+u.search);
-    return {total:j.total,list:(j.data||[]).map(w=>{const au=(w.authors||[]).map(a=>a.name);const ex=w.externalIds||{};
-      return {id:"s2_"+slug(w.paperId),src:"s2",doi:ex.DOI||null,arxiv:ex.ArXiv||null,year:w.year||null,venue:w.venue||"",title:w.title||"(无标题)",
-        authors:au.slice(0,6).join(", ")+(au.length>6?", et al.":""),cites:w.citationCount??null,tags:(w.fieldsOfStudy||[]).slice(0,2),refs:[],
-        sum:(w.tldr?.text?"TLDR："+w.tldr.text+" ":"")+((w.abstract||"").slice(0,500)||(w.tldr?"":"未提供摘要。")),pdf:safeUrl(w.openAccessPdf?.url)};})};}},
-  epmc:{name:"Europe PMC",desc:"生命科学与医学，含 PubMed 全部记录",async search(q){
-    const u=new URL("https://www.ebi.ac.uk/europepmc/webservices/rest/search");u.searchParams.set("query",q);u.searchParams.set("format","json");u.searchParams.set("pageSize","20");u.searchParams.set("resultType","core");
+    const f=[];if(o.from)f.push("from-pub-date:"+o.from);if(o.to)f.push("until-pub-date:"+o.to);if(f.length)u.searchParams.set("filter",f.join(","));
+    if(o.sort==="new"||o.sort==="old"){u.searchParams.set("sort","published");u.searchParams.set("order",o.sort==="new"?"desc":"asc");}
+    if(o.sort==="cites"){u.searchParams.set("sort","is-referenced-by-count");u.searchParams.set("order","desc");}
+    const j=await srcFetch("Crossref",u.href,"/crossref/works"+u.search);
+    return {total:j.message?.["total-results"],list:(j.message?.items||[]).map(mapCrossref)};}},
+  s2:{name:"Semantic Scholar",desc:"AI2 出品，计算机与生物医学强，带 TLDR",sorts:["rel","new","cites","old"],async search(q,o={}){
+    const bulk=o.sort&&o.sort!=="rel";
+    const u=new URL("https://api.semanticscholar.org/graph/v1/paper/search"+(bulk?"/bulk":""));u.searchParams.set("query",q);
+    if(bulk)u.searchParams.set("sort",{new:"publicationDate:desc",old:"publicationDate:asc",cites:"citationCount:desc"}[o.sort]);else u.searchParams.set("limit","20");
+    u.searchParams.set("fields",bulk?"title,authors,year,venue,citationCount,externalIds,openAccessPdf,fieldsOfStudy":"title,authors,year,venue,citationCount,abstract,externalIds,openAccessPdf,tldr,fieldsOfStudy");
+    if(SET.econ&&curField().s2)u.searchParams.set("fieldsOfStudy",curField().s2);
+    if(o.from||o.to)u.searchParams.set("year",`${o.from||1900}-${o.to||nowY}`);
+    const j=await srcFetch("Semantic Scholar",u.href,"/s2/graph/v1/paper/search"+(bulk?"/bulk":"")+u.search);
+    return {total:j.total,list:(j.data||[]).slice(0,20).map(mapS2),note:bulk?"Semantic Scholar 按排序方式返回时不附带摘要。":""};}},
+  epmc:{name:"Europe PMC",desc:"生命科学与医学，含 PubMed 全部记录",sorts:["rel","new","cites","old"],async search(q,o={}){
+    let qq=q;if(o.from||o.to)qq=`(${q}) AND (PUB_YEAR:[${o.from||1900} TO ${o.to||nowY}])`;
+    if(o.sort==="new"||o.sort==="old")qq+=" sort_date:y";if(o.sort==="cites")qq+=" sort_cited:y";
+    const u=new URL("https://www.ebi.ac.uk/europepmc/webservices/rest/search");u.searchParams.set("query",qq);u.searchParams.set("format","json");u.searchParams.set("pageSize",o.sort==="old"?"100":"20");u.searchParams.set("resultType","core");
     const j=await srcFetch("Europe PMC",u.href,"/epmc/europepmc/webservices/rest/search"+u.search);
-    return {total:j.hitCount,list:(j.resultList?.result||[]).map(w=>{const pdf=(w.fullTextUrlList?.fullTextUrl||[]).find(f=>f.documentStyle==="pdf"&&/open/i.test(f.availability||""));
+    let res=(j.resultList?.result||[]).map(w=>{const pdf=(w.fullTextUrlList?.fullTextUrl||[]).find(f=>f.documentStyle==="pdf"&&/open/i.test(f.availability||""));
       return {id:"epmc_"+slug(w.source+"_"+w.id),src:"epmc",doi:w.doi||null,arxiv:null,pmid:w.pmid||null,year:+w.pubYear||null,venue:w.journalInfo?.journal?.title||w.journalTitle||w.bookOrReportDetails?.publisher||"",
         title:stripTags(w.title)||"(无标题)",authors:(w.authorString||"").split(", ").slice(0,6).join(", ")+((w.authorString||"").split(", ").length>6?", et al.":""),
-        cites:w.citedByCount??null,tags:(w.keywordList?.keyword||[]).slice(0,2),refs:[],sum:stripTags(w.abstractText).slice(0,600)||"未提供摘要。",pdf:safeUrl(pdf?.url)};})};}},
-  arxiv:{name:"arXiv",desc:"预印本最新成果；需配置代理",async search(q){
-    const u="/arxiv/api/query?search_query="+encodeURIComponent("all:"+q)+"&max_results=20&sortBy=relevance";
+        cites:w.citedByCount??null,tags:(w.keywordList?.keyword||[]).slice(0,2),refs:[],sum:stripTags(w.abstractText).slice(0,600)||"未提供摘要。",pdf:safeUrl(pdf?.url)};});
+    if(o.sort==="old")res=res.reverse().slice(0,20);
+    return {total:j.hitCount,list:res,note:o.sort==="old"?"Europe PMC 不支持按最早排序，显示的是最新 100 篇中最早的 20 篇；配合年份筛选更准确。":""};}},
+  arxiv:{name:"arXiv",desc:"预印本最新成果；需配置代理",sorts:["rel","new","old"],async search(q,o={}){
+    let sq="all:"+q;if(o.from||o.to)sq=`(${sq}) AND submittedDate:[${o.from||1991}01010000 TO ${o.to||nowY}12312359]`;
+    const by=o.sort==="new"||o.sort==="old"?"submittedDate":"relevance",ord=o.sort==="old"?"ascending":"descending";
+    const u="/arxiv/api/query?search_query="+encodeURIComponent(sq)+"&max_results=20&sortBy="+by+"&sortOrder="+ord;
     const xml=await srcFetch("arXiv",null,u,{text:true});const d=new DOMParser().parseFromString(xml,"application/xml");
     const T=(el,tag)=>stripTags(el.getElementsByTagName(tag)[0]?.textContent);
     const entries=[...d.getElementsByTagName("entry")];
-    return {total:+(d.getElementsByTagName("opensearch:totalResults")[0]?.textContent||entries.length),list:entries.map(e=>{
+    return {total:+(d.getElementsByTagName("opensearch:totalResults")[0]?.textContent||entries.length),note:o.sort==="cites"?"arXiv 没有引用数据，已按相关度显示。":"",list:entries.map(e=>{
       const id=(T(e,"id").match(/abs\/(.+?)(v\d+)?$/)||[])[1]||T(e,"id");const au=[...e.getElementsByTagName("author")].map(a=>T(a,"name"));
       return {id:"arxiv_"+slug(id),src:"arxiv",doi:T(e,"arxiv:doi")||null,arxiv:id,year:+T(e,"published").slice(0,4)||null,venue:"arXiv",title:T(e,"title"),
         authors:au.slice(0,6).join(", ")+(au.length>6?", et al.":""),cites:null,tags:[e.getElementsByTagName("category")[0]?.getAttribute("term")].filter(Boolean),refs:[],sum:T(e,"summary").slice(0,600),pdf:`https://arxiv.org/pdf/${id}`};})};}}

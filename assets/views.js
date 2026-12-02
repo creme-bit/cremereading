@@ -33,7 +33,11 @@ const rz=(k,dir,min,max,label)=>`<div class="rz" data-k="${k}" data-dir="${dir}"
 const fmtDate=ts=>{const d=new Date(ts);return `${d.getMonth()+1}-${d.getDate()}`;};
 
 /* ================= 视图：检索 ================= */
-let sState={q:"",tag:"全部",sort:"rel",shelfOnly:false,src:"local"};
+let sState={q:"",tag:"全部",sort:"rel",shelfOnly:false,src:"local",osort:SET.osort||"rel",yr:SET.yr||"all",yFrom:"",yTo:""};
+const YRS=[["all","不限年份"],["1","近 1 年"],["3","近 3 年"],["5","近 5 年"],["10","近 10 年"],["custom","自定义…"]];
+function yearRange(){const y=new Date().getFullYear();if(sState.yr==="custom")return {from:+sState.yFrom||null,to:+sState.yTo||null};if(sState.yr==="all")return {from:null,to:null};return {from:y-(+sState.yr)+1,to:y};}
+function yearCtl(){return `<label class="sr" for="f-yr">年份</label><select id="f-yr">${YRS.map(([v,l])=>`<option value="${v}" ${sState.yr===v?"selected":""}>${l}</option>`).join("")}</select>${sState.yr==="custom"?`<span class="yrange"><input id="y-from" inputmode="numeric" maxlength="4" placeholder="起" value="${esc(sState.yFrom)}" aria-label="起始年份">–<input id="y-to" inputmode="numeric" maxlength="4" placeholder="止" value="${esc(sState.yTo)}" aria-label="截止年份"></span>`:""}`;}
+function bindYear(after){$("#f-yr").onchange=e=>{sState.yr=e.target.value;SET.yr=sState.yr;saveSet();viewSearch();};const f=$("#y-from"),t=$("#y-to");if(f){const go=()=>{sState.yFrom=f.value.trim();sState.yTo=t.value.trim();after();};f.onchange=go;t.onchange=go;}}
 function viewSearch(q){
   if(q!==undefined) sState.q=q;
   const tags=["全部",...new Set(ALL().filter(p=>!p.oa||inShelf(p.id)).flatMap(p=>p.tags||[]))].slice(0,18);
@@ -54,8 +58,9 @@ function viewSearch(q){
       <span class="sep"></span>
       <button class="chip" id="f-shelf" aria-pressed="${sState.shelfOnly}">只看书架</button>
       <label class="sr" for="f-sort">排序</label>
-      <select id="f-sort">${[["rel","按相关度"],["ai","按 AI 评分"],["core","按核心度"],["cites","按引用数"],["new","最新发表"],["old","最早发表"]].map(([v,l])=>`<option value="${v}" ${sState.sort===v?"selected":""}>${l}</option>`).join("")}</select></div>`
+      <select id="f-sort">${[["rel","按相关度"],["ai","按 AI 评分"],["core","按核心度"],["cites","按引用数"],["new","最新发表"],["old","最早发表"]].map(([v,l])=>`<option value="${v}" ${sState.sort===v?"selected":""}>${l}</option>`).join("")}</select>${yearCtl()}</div>`
     :`<div class="filters" id="srcchips" role="radiogroup" aria-label="数据源">${Object.entries(SOURCES).map(([k,v])=>`<button class="chip" data-s="${k}" role="radio" aria-pressed="${SET.srcs===k}" title="${esc(v.desc)}">${v.name}${k==="arxiv"&&!SET.proxy?"（需代理）":""}</button>`).join("")}
+        <span class="sep"></span><label class="sr" for="o-sort">排序</label><select id="o-sort">${(SOURCES[SET.srcs]||SOURCES.openalex).sorts.map(k=>`<option value="${k}" ${sState.osort===k?"selected":""}>${k==="rel"?"按相关度":"按"+SORTS[k]}</option>`).join("")}</select>${yearCtl()}
         <span class="sep"></span><button class="chip" id="econ" aria-pressed="${SET.econ}" title="OpenAlex 和 Semantic Scholar 只返回${fieldName()}领域">只看${fieldName()}</button><a class="chip ghost-chip" href="#/sources">更多资源 →</a></div>
       <p class="hint">${esc(SOURCES[SET.srcs]?.desc||"")}。${SET.srcs==="openalex"&&!(SET.oaKey||SET.proxy)?`未填写 OpenAlex Key 时额度很少，失败会自动改用 Crossref。<a href="#/settings">去设置填写（免费）</a>`:""}</p>`}
   </div>
@@ -68,11 +73,12 @@ function viewSearch(q){
   if(sState.src==="local"){
     $("#filters").onclick=e=>{const b=e.target.closest("[data-tag]");if(b){sState.tag=b.dataset.tag;viewSearch();}};
     $("#f-shelf").onclick=()=>{sState.shelfOnly=!sState.shelfOnly;viewSearch();};
-    $("#f-sort").onchange=e=>{sState.sort=e.target.value;renderLocal(false);};
+    $("#f-sort").onchange=e=>{sState.sort=e.target.value;renderLocal(false);};bindYear(()=>renderLocal(false));
     renderLocal(!!sState.q);
   } else {
     $("#srcchips").onclick=e=>{const b=e.target.closest("[data-s]");if(b){SET.srcs=b.dataset.s;saveSet();viewSearch();}};
     $("#econ").onclick=()=>{SET.econ=!SET.econ;saveSet();viewSearch();};
+    $("#o-sort").onchange=e=>{sState.osort=SET.osort=e.target.value;saveSet();renderOnline();};bindYear(()=>renderOnline());
     renderOnline();
   }
   bindReco();
@@ -100,6 +106,7 @@ function renderLocal(withSkeleton){
     if(p.oa&&!inShelf(p.id)&&!q) return false;
     if(sState.tag!=="全部"&&!(p.tags||[]).includes(sState.tag)) return false;
     if(sState.shelfOnly&&!inShelf(p.id)) return false;
+    const yrg=yearRange();if((yrg.from&&(p.year||0)<yrg.from)||(yrg.to&&(p.year||9999)>yrg.to)) return false;
     if(!q) return true;
     const hay=[p.title,p.authors,p.arxiv,p.doi,p.venue,p.sum,(p.tags||[]).join(" ")].join(" ").toLowerCase();
     return q.split(/\s+/).every(w=>hay.includes(w));
@@ -118,18 +125,19 @@ async function renderOnline(){
   const box=$("#results"),meta=$("#rmeta");let key=SET.srcs in SOURCES?SET.srcs:"openalex";
   if(!sState.q.trim()){meta.innerHTML="";box.innerHTML=`<div class="empty"><h4>在线检索 ${SOURCES[key].name}</h4><p>输入关键词后回车。结果可直接导入书架；有 DOI 的论文导入时会用 OpenAlex 补全引用关系。</p></div>`;return;}
   box.innerHTML=skeleton();meta.innerHTML=`<span>正在检索 ${SOURCES[key].name}…</span>`;
-  const q=sState.q;let note="",res;
-  try{res=await SOURCES[key].search(q);}
+  const q=sState.q;let note="",res;const yrg=yearRange();
+  const so=(SOURCES[key].sorts||[]).includes(sState.osort)?sState.osort:"rel";const opt={sort:so,from:yrg.from,to:yrg.to};
+  try{res=await SOURCES[key].search(q,opt);}
   catch(e){
     if(key==="openalex"){note=`OpenAlex 未成功（${e.message}），已改用 Crossref。`;key="crossref";
-      try{res=await SOURCES.crossref.search(q);}catch(e2){res=null;note=e.message+"；Crossref 也未成功："+e2.message;}}
+      try{res=await SOURCES.crossref.search(q,opt);}catch(e2){res=null;note=e.message+"；Crossref 也未成功："+e2.message;}}
     else note=e.message;
   }
   if(!$("#results")||sState.q!==q) return;
   if(!res){meta.innerHTML="";box.innerHTML=`<div class="empty"><h4>在线检索没有成功</h4><p>${esc(note)}</p><div class="empty-acts"><a class="btn primary" href="#/settings">打开设置</a></div>${outLinks({title:q})}</div>`;return;}
-  const list=res.list.filter(p=>p.title);
+  const list=res.list.filter(p=>p.title);if(res.note)note=(note?note+" ":"")+res.note;
   putCache(list.filter(p=>!inShelf(p.id)));
-  meta.innerHTML=`<span class="num">${res.total!=null?`约 ${(+res.total).toLocaleString()} 篇，`:""}显示前 ${list.length} 篇</span><span>数据来源 ${SOURCES[key].name}${SET.econ&&(key==="openalex"||key==="s2")?" · 仅"+fieldName():""}</span>`;
+  meta.innerHTML=`<span class="num">${res.total!=null?`约 ${(+res.total).toLocaleString()} 篇，`:""}显示前 ${list.length} 篇 · ${so==="rel"?"按相关度":"按"+SORTS[so]}${yrg.from||yrg.to?` · ${yrg.from||"…"}–${yrg.to||"…"} 年`:""}</span><span>数据来源 ${SOURCES[key].name}${SET.econ&&(key==="openalex"||key==="s2")?" · 仅"+fieldName():""}</span>`;
   box.innerHTML=(note?`<p class="src-note">${esc(note)}</p>`:"")+(list.length?list.map(p=>resultCard(p,q,true)).join(""):`<div class="empty"><h4>没有找到结果</h4><p>换个关键词或换一个数据源试试，英文关键词通常结果更多。</p>${outLinks({title:q})}</div>`);
   box.querySelectorAll("[data-import]").forEach(b=>b.onclick=async()=>{b.disabled=true;b.textContent="导入中…";const p=await importAny(P[b.dataset.import]);toast(`已导入：${p.title}`);renderOnline();});
 }

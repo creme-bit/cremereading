@@ -973,3 +973,27 @@ body.modal-open{overflow:hidden}
 .ent[aria-pressed=true]{border-color:var(--accent);box-shadow:0 0 0 2px var(--accent-soft)}
 .ent b{font-size:14px}
 .ent small{font-size:12px;color:var(--muted);line-height:18px}
+
+/* ================= 网页版阅读 ================= */
+:root{--web-fs:17px}
+.viewseg{flex:none}
+.viewseg button{height:26px;padding:0 10px}
+.fsz{display:flex;gap:0;flex:none}
+.fsz[hidden]{display:none}
+.fsz .iconbtn{width:30px;font-size:12px;font-family:var(--font-ui)}
+.page.web{font-size:var(--web-fs);line-height:1.85}
+.web-note{font-family:var(--font-ui);font-size:12px;line-height:20px;color:var(--muted);background:var(--surface-2);border-radius:var(--r-input);padding:8px 12px;margin:8px 0 20px}
+.webtext p{margin:0 0 .9em;text-wrap:pretty;hyphens:auto}
+.webtext .wh{font-family:var(--font-title);font-weight:600;line-height:1.35;margin:1.6em 0 .5em;scroll-margin-top:72px}
+.webtext h2.wh{font-size:1.3em}
+.webtext h3.wh{font-size:1.12em}
+.webtext h4.wh{font-size:1em;font-style:italic}
+.webtext .wsmall{font-size:.86em;color:var(--ink-2);line-height:1.7}
+.webtext .wref{font-size:.82em;line-height:1.6;padding-left:1.4em;text-indent:-1.4em;margin-bottom:.4em;color:var(--ink-2)}
+.pg-mark{display:flex;align-items:center;gap:10px;margin:1.4em 0;font-family:var(--font-ui);font-size:11px;color:var(--faint);scroll-margin-top:72px}
+.pg-mark::before,.pg-mark::after{content:"";flex:1;height:1px;background:var(--line)}
+.pg-mark .linkbtn{font-size:11px;color:var(--muted)}
+.pg-mark:first-child{display:none}
+.r-bar{gap:6px}
+.rtabs{min-width:140px}
+.r-bar .btn.icon-only{width:32px;padding:0;justify-content:center}

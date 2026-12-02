@@ -110,8 +110,8 @@ function hi(text,q){const t=esc(text);if(!q)return t;
   const w=q.trim().split(/\s+/).filter(Boolean).map(x=>esc(x).replace(/[.*+?^${}()|[\]\\]/g,"\\$&"));
   return w.length?t.replace(new RegExp("("+w.join("|")+")","gi"),'<mark class="q">$1</mark>'):t;}
 function dlBtn(p,label="PDF"){const u=pdfUrl(p);
-  return u?`<button class="btn ghost" data-dl="${esc(p.id)}" title="下载到电脑，并放进 creading 直接阅读">${icon("down")}${label}</button>`
-          :`<span class="btn ghost" aria-disabled="true" title="暂无开放获取 PDF">${icon("down")}无公开 PDF</span>`;}
+  return u?`<button class="btn ghost${label?"":" icon-only"}" data-dl="${esc(p.id)}" title="下载 PDF：存到电脑，并放进 creading 直接阅读" aria-label="下载 PDF">${icon("down")}${label}</button>`
+          :`<span class="btn ghost${label?"":" icon-only"}" aria-disabled="true" title="没有找到开放获取的 PDF">${icon("down")}${label?"无公开 PDF":""}</span>`;}
 function counts(){$("#c-shelf").textContent=Object.keys(SHELF).filter(k=>P[k]).length;$("#c-notes").textContent=NOTES.length;$("#c-write").textContent=IDEAS.length;
   const on=[SET.oaKey||SET.proxy?"OpenAlex 已配置":"OpenAlex 未配置 Key",SET.aiKey||SET.proxy?"AI 已配置":"AI 未配置"];
   $("#conn").innerHTML=on.map(x=>`<span class="${/未/.test(x)?"":"ok"}">${x}</span>`).join("");}
@@ -582,3 +582,79 @@ function applyOrganize(groups,mode){
   store.set("cols",COLS);saveShelf();
 }
 function removeFromShelf(id){const keep=SHELF[id];delete SHELF[id];saveShelf();PR=null;SET.tabs=(SET.tabs||[]).filter(k=>k!==id);saveSet();return keep;}
+
+/* ================= PDF → 网页版 =================
+ * 用 PDF.js 取出带坐标的文字，按版面重建：行 → 段落 / 标题。
+ * 处理：双栏顺序、页眉页脚与页码、行尾连字符、中文不加空格。图表与复杂公式无法还原。
+ */
+const PDFCACHE={};
+async function loadPdfDoc(blob,id){
+  if(PDFCACHE[id]&&PDFCACHE[id].blob===blob)return PDFCACHE[id].doc;
+  await loadScript(PDFJS);const lib=window.pdfjsLib;lib.GlobalWorkerOptions.workerSrc=PDFJS_WORKER;
+  const doc=await lib.getDocument({data:await blob.arrayBuffer()}).promise;PDFCACHE[id]={blob,doc};return doc;
+}
+const CJK=/[　-鿿＀-￯]/;
+function joinText(a,b){if(!a)return b;if(!b)return a;
+  if(/[A-Za-z]-$/.test(a)&&/^[a-z]/.test(b))return a.slice(0,-1)+b;
+  if(CJK.test(a.slice(-1))&&CJK.test(b[0]))return a+b;
+  return a.replace(/\s+$/,"")+" "+b.replace(/^\s+/,"");}
+async function pdfToBlocks(doc,onProgress){
+  const pages=[];
+  for(let n=1;n<=doc.numPages;n++){
+    onProgress&&onProgress(n,doc.numPages);
+    const page=await doc.getPage(n),vp=page.getViewport({scale:1}),tc=await page.getTextContent();
+    const items=tc.items.filter(i=>i.str&&i.str.trim()).map(i=>({x:i.transform[4],y:i.transform[5],h:Math.abs(i.transform[3])||i.height||10,w:i.width||0,s:i.str}));
+    items.sort((a,b)=>b.y-a.y||a.x-b.x);
+    const lines=[];
+    items.forEach(it=>{const L=lines.find(l=>{const g=Math.max(l.h,it.h)*1.5;return Math.abs(l.y-it.y)<Math.max(2,Math.min(l.h,it.h)*.45)&&it.x-l.x1<g&&l.x0-(it.x+it.w)<g;});
+      if(L){L.items.push(it);L.x0=Math.min(L.x0,it.x);L.x1=Math.max(L.x1,it.x+it.w);L.h=Math.max(L.h,it.h);}
+      else lines.push({y:it.y,h:it.h,x0:it.x,x1:it.x+it.w,items:[it]});});
+    lines.forEach(l=>{l.items.sort((a,b)=>a.x-b.x);let t="",end=null;
+      l.items.forEach(it=>{if(end!==null&&it.x-end>l.h*.18&&!/\s$/.test(t)&&!(CJK.test(t.slice(-1))&&CJK.test(it.s[0])))t+=" ";t+=it.s;end=it.x+it.w;});
+      l.t=t.replace(/\s+/g," ").trim();l.page=n;});
+    pages.push({n,H:vp.height,W:vp.width,lines});
+  }
+  // 页眉页脚：在多页顶部或底部重复出现的行（数字归一化后比较），以及单独的页码
+  const key=t=>t.replace(/\d+/g,"#").toLowerCase();
+  const cnt={};pages.forEach(p=>{const edge=p.lines.filter(l=>l.y>p.H*.9||l.y<p.H*.08);new Set(edge.map(l=>key(l.t))).forEach(k=>cnt[k]=(cnt[k]||0)+1);});
+  const rep=new Set(Object.keys(cnt).filter(k=>pages.length>=2&&cnt[k]>=Math.max(2,pages.length*.4)));
+  pages.forEach(p=>p.lines=p.lines.filter(l=>!(/^[\divxlc\s.\-–—|/]*$/i.test(l.t)&&l.t.length<10&&(l.y>p.H*.88||l.y<p.H*.1))&&!((l.y>p.H*.9||l.y<p.H*.08)&&rep.has(key(l.t)))));
+  // 双栏：只在左右两栏同时有文字的高度区间内先读左栏再读右栏；区间上方（标题、作者、摘要）与下方按从上到下
+  pages.forEach(p=>{
+    const W=p.W,mid=W/2,lines=p.lines,isL=l=>l.x1<mid+W*.04,isR=l=>l.x0>mid-W*.04;
+    const left=lines.filter(isL),right=lines.filter(isR);
+    if(left.length>=3&&right.length>=3&&(left.length+right.length)/lines.length>.55){
+      const top=Math.min(Math.max(...left.map(l=>l.y)),Math.max(...right.map(l=>l.y)))+1;
+      const bot=Math.min(Math.min(...left.map(l=>l.y)),Math.min(...right.map(l=>l.y)))-1;
+      const inBand=l=>l.y<=top&&l.y>=bot&&(isL(l)||isR(l));
+      const above=lines.filter(l=>!inBand(l)&&l.y>top).sort((a,b)=>b.y-a.y),below=lines.filter(l=>!inBand(l)&&l.y<=top).sort((a,b)=>b.y-a.y);
+      const L=lines.filter(l=>inBand(l)&&isL(l)).sort((a,b)=>b.y-a.y),R=lines.filter(l=>inBand(l)&&!isL(l)).sort((a,b)=>b.y-a.y);
+      above.forEach(l=>l.col="F");below.forEach(l=>l.col="F");L.forEach(l=>l.col="L");R.forEach(l=>l.col="R");
+      p.lines=[...above,...L,...R,...below];
+    }
+  });
+  // 正文字号：按字符数加权的众数
+  const hist={};pages.forEach(p=>p.lines.forEach(l=>{const k=Math.round(l.h*2)/2;hist[k]=(hist[k]||0)+l.t.length;}));
+  const body=+Object.entries(hist).sort((a,b)=>b[1]-a[1])[0]?.[0]||10;
+  const HEAD=/^((\d+(\.\d+){0,3})|([IVX]{1,5})|([A-H]))(\.|\s)\s*[A-Z一-鿿]/;
+  const NAMED=/^(abstract|introduction|conclusions?|references|bibliography|appendix|acknowledg(e)?ments?|literature review|data|results|discussion|摘要|引言|结论|参考文献|附录)\b/i;
+  const blocks=[];let cur=null,prev=null,inRefs=false,pend=[];
+  const flush=()=>{if(cur&&cur.text.trim())blocks.push(cur);cur=null;pend.forEach(n=>blocks.push({type:"page",n}));pend=[];};
+  pages.forEach(p=>{
+    if(cur&&!/[.!?:。！？：]["”)]?$/.test(cur.text.trim()))pend.push(p.n);else{flush();blocks.push({type:"page",n:p.n});}
+    prev=null;
+    p.lines.forEach(l=>{
+      const big=l.h>=body*1.18,short=l.t.length<110;
+      const isHead=short&&!/[.,;:]$/.test(l.t)&&((big&&l.t.length>2)||(HEAD.test(l.t)&&l.t.length<80&&l.h>=body*.98&&!/\d{4}\)?\.?$/.test(l.t))||NAMED.test(l.t)&&l.t.length<40);
+      if(isHead){flush();const lv=big&&l.h>=body*1.5?1:/^\d+\.\d+/.test(l.t)?3:2;blocks.push({type:"h",level:lv,text:l.t,page:p.n});
+        inRefs=/^(\d+\.?\s*)?(references|bibliography|参考文献)/i.test(l.t);prev=l;return;}
+      const gap=prev?(prev.y-l.y):0,lh=Math.max(l.h,prev?.h||0)*1.25;
+      const colJump=prev&&prev.col!==l.col;
+      const newPara=!cur||(!colJump&&gap>lh*1.45)||(prev&&!colJump&&l.x0>prev.x0+body*.9&&/[.!?:"”。！？]$/.test(cur.text))||(prev&&/[.!?"”。！？]$/.test(prev.t)&&(prev.x1<(prev.col==="L"?p.W/2:p.W)-body*4))||Math.abs(l.h-(cur?.h||l.h))>body*.25||(inRefs&&/^(\[\d+\]|[A-Z][^\s,]+,\s)/.test(l.t)&&prev&&/[.)]$/.test(prev.t));
+      if(newPara){flush();cur={type:"p",text:l.t,h:l.h,small:l.h<body*.88,ref:inRefs,page:p.n};}
+      else cur.text=joinText(cur.text,l.t);
+      prev=l;});
+  });
+  flush();
+  return {v:1,blocks,body};
+}

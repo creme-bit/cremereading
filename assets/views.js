@@ -318,9 +318,9 @@ async function viewRead(id){
         <button class="btn ghost icon-only" data-toggle="outlineC" title="收起/展开目录栏" aria-label="收起或展开目录栏">${icon("panel-l")}</button>
         <div class="rtabs" role="tablist" aria-label="打开的论文">${TABS.map(k=>`<div class="rtab${k===id?" on":""}" role="tab" aria-selected="${k===id}"><a href="#/read/${esc(k)}" title="${esc(P[k].title)}">${esc(shortTitle(P[k]))}</a><button class="iconbtn" data-close="${esc(k)}" aria-label="关闭 ${esc(shortTitle(P[k]))}" title="关闭">${icon("x")}</button></div>`).join("")}
           <a class="rtab add" href="#/read" title="回到阅览台" aria-label="回到阅览台">${icon("plus")}</a></div>
-        <label class="btn ghost" title="导入本地 PDF 到这篇论文">${icon("up")}<span class="hide-s">导入 PDF</span><input type="file" id="pdf-in" accept="application/pdf" hidden></label>
-        <a class="btn ghost" href="#/lineage/${esc(id)}">${icon("lineage")}<span class="hide-s">脉络</span></a>
-        ${dlBtn(p,"下载 PDF")}
+        <label class="btn ghost icon-only" title="导入本地 PDF 到这篇论文" aria-label="导入本地 PDF">${icon("up")}<input type="file" id="pdf-in" accept="application/pdf" hidden></label>
+        <a class="btn ghost icon-only" href="#/lineage/${esc(id)}" title="查看知识脉络" aria-label="查看知识脉络">${icon("lineage")}</a>
+        ${dlBtn(p,"")}
         <button class="btn ghost icon-only hide-m" data-toggle="notesC" title="收起/展开右侧栏" aria-label="收起或展开右侧栏">${icon("panel")}</button>
         <button class="btn notes-toggle" id="ntog">${icon("panel")}笔记</button>
       </div>
@@ -367,7 +367,7 @@ async function viewRead(id){
   const on=v.querySelector(".rtab.on");if(on)on.scrollIntoView({block:"nearest",inline:"nearest"});
   $("#pdf-in").onchange=async e=>{try{await importLocalPdf(e.target.files[0],id);toast("PDF 已导入");viewRead(id);}catch(err){toast(err.message)}};
   const st=$("#stage");st.onscroll=()=>{const pg=Math.round(100*st.scrollTop/Math.max(1,st.scrollHeight-st.clientHeight));if(SHELF[id]&&pg>SHELF[id].pg){SHELF[id].pg=pg;clearTimeout(st._t);st._t=setTimeout(saveShelf,600);}
-    let cur=null;st.querySelectorAll(".page h2,.page h3,.pdfpage").forEach(h=>{if(h.getBoundingClientRect().top<160)cur=h.id;});
+    let cur=null;st.querySelectorAll(".page h2,.page h3,.page h4,.pdfpage").forEach(h=>{if(h.getBoundingClientRect().top<160)cur=h.id;});
     v.querySelectorAll("[data-sec]").forEach(a=>a.classList.toggle("on",a.dataset.sec===cur));};
   if($("#readonline"))$("#readonline").onclick=()=>readOnline(id);
   if(!body){const blob=await getPdf(id);
@@ -383,27 +383,67 @@ async function readOnline(id){
     renderPdf(got.blob,id);return;}
   $("#pdfslot").innerHTML=`<p class="note-pdf">原文网站不允许网页直接读取，下面用浏览器自带的阅读器显示：可以正常阅读，但划词翻译、高亮和 AI 读取全文不可用。部署代理（设置页）后可以完整使用。<a href="${esc(url)}" target="_blank" rel="noopener">在新标签页打开</a></p><iframe class="pdfframe" src="${esc(url)}" title="${esc(p.title)} 全文"></iframe>`;
 }
-async function renderPdf(blob,id){
+/* ---------- PDF：原版 / 网页版 ---------- */
+let curBlob=null;
+const viewMode=id=>SHELF[id]?.view||SET.defaultView||"pdf";
+async function renderPdf(blob,id,opt={}){
+  curBlob=blob;
+  const bar=$(".r-bar");if(bar&&!$("#viewseg")){bar.querySelector(".rtabs").insertAdjacentHTML("afterend",`<div class="seg viewseg" id="viewseg" role="group" aria-label="阅读模式"><button data-vm="pdf">原版</button><button data-vm="web">网页版</button></div><div class="fsz" id="fsz" title="网页版字号"><button class="iconbtn" data-fs="-1" aria-label="缩小字号">A-</button><button class="iconbtn" data-fs="1" aria-label="放大字号">A+</button></div>`);
+    $("#viewseg").onclick=e=>{const b=e.target.closest("[data-vm]");if(!b)return;if(SHELF[id]){SHELF[id].view=b.dataset.vm;saveShelf();}renderPdf(curBlob,id);};
+    $("#fsz").onclick=e=>{const b=e.target.closest("[data-fs]");if(!b)return;SET.webFs=Math.max(14,Math.min(24,(SET.webFs||17)+ +b.dataset.fs));saveSet();document.documentElement.style.setProperty("--web-fs",SET.webFs+"px");};}
+  const m=opt.mode||viewMode(id);
+  $("#viewseg")?.querySelectorAll("button").forEach(b=>b.setAttribute("aria-pressed",b.dataset.vm===m));
+  $("#fsz")&&($("#fsz").hidden=m!=="web");
+  return m==="web"?renderWeb(blob,id):renderOriginal(blob,id,opt.page);
+}
+async function renderOriginal(blob,id,toPage){
   const slot=$("#pdfslot");if(!slot)return;slot.innerHTML=`<p class="note-pdf">正在载入 PDF…</p>`;
   try{
-    await loadScript(PDFJS);const lib=window.pdfjsLib;lib.GlobalWorkerOptions.workerSrc=PDFJS_WORKER;
-    const doc=await lib.getDocument({data:await blob.arrayBuffer()}).promise;if(curPaper!==id)return;
-    slot.innerHTML="";$(".page").classList.add("has-pdf");
+    const doc=await loadPdfDoc(blob,id);const lib=window.pdfjsLib;if(curPaper!==id)return;
+    slot.innerHTML="";slot.dataset.mode="pdf";$(".page").classList.add("has-pdf");$(".page").classList.remove("web");
     $("#outline").innerHTML=Array.from({length:doc.numPages},(_,i)=>`<li><a href="#" data-sec="pg${i+1}">第 ${i+1} 页</a></li>`).join("");
-    $("#outline").querySelectorAll("[data-sec]").forEach(a=>a.onclick=e=>{e.preventDefault();$("#"+a.dataset.sec).scrollIntoView({behavior:"smooth"});});
+    $("#outline").querySelectorAll("[data-sec]").forEach(a=>a.onclick=e=>{e.preventDefault();$("#"+a.dataset.sec)?.scrollIntoView({behavior:"smooth"});});
     const width=Math.min(slot.clientWidth||680,900);
     for(let n=1;n<=doc.numPages;n++){
-      if(curPaper!==id)return;
+      if(curPaper!==id||viewMode(id)==="web"&&!toPage&&false)return;
       const page=await doc.getPage(n),vp0=page.getViewport({scale:1}),scale=width/vp0.width,vp=page.getViewport({scale});
       const wrap=document.createElement("div");wrap.className="pdfpage";wrap.id="pg"+n;wrap.style.width=vp.width+"px";wrap.style.height=vp.height+"px";
       const cv=document.createElement("canvas"),dpr=window.devicePixelRatio||1;cv.width=vp.width*dpr;cv.height=vp.height*dpr;cv.style.width=vp.width+"px";cv.style.height=vp.height+"px";
       const tl=document.createElement("div");tl.className="textLayer";tl.style.setProperty("--scale-factor",scale);
-      wrap.append(cv,tl);slot.appendChild(wrap);
+      wrap.append(cv,tl);if(!slot.isConnected||slot.dataset.mode==="web")return;slot.appendChild(wrap);
       await page.render({canvasContext:cv.getContext("2d"),viewport:vp,transform:dpr!==1?[dpr,0,0,dpr,0,0]:null}).promise;
       const tc=await page.getTextContent();await lib.renderTextLayer({textContentSource:tc,container:tl,viewport:vp,textDivs:[]}).promise;
+      if(toPage===n)wrap.scrollIntoView({block:"start"});
     }
     applyHighlights(id);
   }catch(e){slot.innerHTML=`<p class="note-pdf">PDF 载入失败：${esc(e.message)}</p>`;}
+}
+async function renderWeb(blob,id){
+  const slot=$("#pdfslot");if(!slot)return;slot.dataset.mode="web";
+  try{
+    let data=await idb.meta("web:"+id).catch(()=>null);
+    if(!data||data.v!==1||data.size!==blob.size){
+      slot.innerHTML=`<p class="note-pdf" id="webprog">正在转换为网页版…</p>`;
+      const doc=await loadPdfDoc(blob,id);if(curPaper!==id)return;
+      data=await pdfToBlocks(doc,(n,t)=>{const el=$("#webprog");if(el)el.textContent=`正在转换为网页版… 第 ${n}/${t} 页`;});data.size=blob.size;
+      idb.meta("web:"+id,data).catch(()=>{});
+    }
+    if(curPaper!==id)return;
+    const p=P[id],firstH=data.blocks.find(b=>b.type==="h"&&b.level===1)||data.blocks.find(b=>b.type==="h");
+    if(p&&p.local&&!p.titleFixed&&firstH&&firstH.text.length>8&&firstH.text.length<220){p.title=firstH.text;p.titleFixed=true;store.set("imported",IMPORTED);rebuild();
+      $(".p-title")&&($(".p-title").textContent=p.title);const tab=$(".rtab.on a");if(tab){tab.textContent=shortTitle(p);tab.title=p.title;}toast("已用识别到的论文标题替换文件名");}
+    $(".page").classList.remove("has-pdf");$(".page").classList.add("web");
+    let hi=0;const heads=[];
+    const html=data.blocks.map(b=>{
+      if(b.type==="page")return `<div class="pg-mark" id="wp${b.n}"><span>第 ${b.n} 页</span><button class="linkbtn" data-topdf="${b.n}">看原版</button></div>`;
+      if(b.type==="h"){const hid="wh"+(hi++);heads.push([hid,b.text,b.level]);return `<h${b.level===1?2:b.level===3?4:3} id="${hid}" class="wh">${esc(b.text)}</h${b.level===1?2:b.level===3?4:3}>`;}
+      return `<p class="${b.small?"wsmall":""}${b.ref?" wref":""}">${esc(b.text)}</p>`;}).join("");
+    slot.innerHTML=`<div class="web-note">网页版由 PDF 文字自动重排：图表与复杂公式可能缺失或错乱，遇到时点该页的“看原版”。</div><div class="webtext">${html}</div>`;
+    $("#outline").innerHTML=(heads.length?heads:[]).map(([h,t,l])=>`<li><a href="#" data-sec="${h}" class="${l===3?"lvl2":""}">${esc(t.length>60?t.slice(0,58)+"…":t)}</a></li>`).join("")||data.blocks.filter(b=>b.type==="page").map(b=>`<li><a href="#" data-sec="wp${b.n}">第 ${b.n} 页</a></li>`).join("");
+    $("#outline").querySelectorAll("[data-sec]").forEach(a=>a.onclick=e=>{e.preventDefault();$("#"+a.dataset.sec)?.scrollIntoView({behavior:"smooth",block:"start"});});
+    slot.querySelectorAll("[data-topdf]").forEach(b=>b.onclick=()=>{slot.dataset.mode="pdf";renderPdf(curBlob,id,{mode:"pdf",page:+b.dataset.topdf});});
+    applyHighlights(id);
+  }catch(e){slot.innerHTML=`<p class="note-pdf">转换失败：${esc(e.message)}。<button class="linkbtn" id="backpdf">改用原版</button></p>`;$("#backpdf").onclick=()=>renderPdf(blob,id,{mode:"pdf"});}
 }
 function setTab(tab){
   const rn=$("#rnotes");if(!rn)return;rn.dataset.tab=tab;
@@ -1155,6 +1195,7 @@ async function viewSettings(){
           <span class="tc-prev" style="background:${t.sw[0]}"><i style="background:${t.sw[1]}"></i><i style="background:${t.sw[2]}"></i><i style="background:${t.sw[3]}"></i></span>
           <b>${t.name}</b><small>${t.desc}</small></button>`).join("")}</div>
       <div class="field-row"><span class="hint">研究方向：<b>${fieldName()}</b></span><a class="btn sm" href="#/welcome">${icon("compass")}重新设定方向</a></div>
+      <div class="field-row"><span class="hint">PDF 默认打开为：</span><div class="seg" id="dview"><button data-dv="pdf" aria-pressed="${(SET.defaultView||"pdf")==="pdf"}">原版</button><button data-dv="web" aria-pressed="${SET.defaultView==="web"}">网页版</button></div><span class="hint">每篇论文也可以在阅读器顶部单独切换。</span></div>
       <div class="field-row"><span class="hint">布局：</span><button class="btn sm" id="ui-reset">恢复默认栏宽</button><span class="hint">各侧栏边缘可以拖动调宽，双击收起。</span></div>
     </section>
     <section class="set-sec"><h2>文献数据源 · OpenAlex</h2>
@@ -1194,6 +1235,7 @@ async function viewSettings(){
   </div>`;
   const v=$("#view");
   v.querySelectorAll("[data-theme-pick]").forEach(b=>b.onclick=()=>applyTheme(b.dataset.themePick));
+  $("#dview").onclick=e=>{const b=e.target.closest("[data-dv]");if(b){SET.defaultView=b.dataset.dv;saveSet();viewSettings();}};
   $("#ui-reset").onclick=()=>{Object.assign(UI,{nav:216,navC:false,outline:220,outlineC:false,notes:360,notesC:false,detail:300,detailC:false});applyUI();saveUI();toast("已恢复默认栏宽");};
   const bind=(id,key)=>{$(id).onchange=()=>{SET[key]=$(id).value.trim();saveSet();counts();};};
   bind("#s-oakey","oaKey");bind("#s-mail","oaMail");bind("#s-base","aiBase");bind("#s-key","aiKey");bind("#s-model","aiModel");bind("#s-proxy","proxy");

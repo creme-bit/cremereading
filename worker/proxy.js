@@ -16,7 +16,8 @@
  *   /ar5iv/*     → https://ar5iv.labs.arxiv.org/html/（较早论文的网页版）
  *   /mineru/*    → https://mineru.net/api/v4/*（MinerU 论文解析；可在 MINERU_TOKEN 中存 Token）
  *   /mineru-put?url=… / /mineru-file?url=… → MinerU 的上传地址与结果下载（仅限其存储域名）
- *   /pdf?url=…   → 读取开放获取 PDF（让“在线阅读”能划词翻译），仅限 https，最大 60MB
+ *   /pdf?url=…   → 读取开放获取 PDF（让“在线阅读”能划词翻译），仅限 https，最大 60MB；
+ *                  给的是论文页面时，按 citation_pdf_url 标签找到 PDF
  *
  * 需要在 Worker 的 Settings → Variables 中设置：
  *   AI_KEY           （Secret）DeepSeek 或其他 OpenAI 兼容服务的 Key
@@ -79,10 +80,23 @@ export default {
       const src = url.searchParams.get("url") || "";
       let u; try { u = new URL(src); } catch (e) { return new Response("Bad url", { status: 400, headers: cors }); }
       if (u.protocol !== "https:") return new Response("Only https", { status: 400, headers: cors });
-      const up = await fetch(u, { headers: { "User-Agent": "creading-proxy" }, redirect: "follow" });
+      const get = t => fetch(t, { redirect: "follow", headers: {
+        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36",
+        "Accept": "application/pdf,text/html;q=0.9,*/*;q=0.8", "Accept-Language": "en-US,en;q=0.9" } });
+      let up = await get(u);
+      let ct = up.headers.get("content-type") || "";
+      // 出版社/仓储的论文页面：按学术网页通行的 citation_pdf_url 标签找到真正的 PDF
+      if (up.ok && /html/i.test(ct)) {
+        const html = (await up.text()).slice(0, 2000000);
+        const m = html.match(/<meta[^>]+name=["']citation_pdf_url["'][^>]*content=["']([^"']+)["']/i)
+               || html.match(/<meta[^>]+content=["']([^"']+)["'][^>]*name=["']citation_pdf_url["']/i);
+        if (!m) return new Response("Not a PDF", { status: 415, headers: cors });
+        let nu; try { nu = new URL(m[1].replace(/&amp;/g, "&"), up.url); } catch (e) { return new Response("Bad link", { status: 415, headers: cors }); }
+        if (nu.protocol !== "https:") return new Response("Only https", { status: 400, headers: cors });
+        up = await get(nu); ct = up.headers.get("content-type") || "";
+      }
       const len = +(up.headers.get("content-length") || 0);
       if (len > 60 * 1024 * 1024) return new Response("Too large", { status: 413, headers: cors });
-      const ct = up.headers.get("content-type") || "";
       if (!up.ok || !/pdf|octet-stream/i.test(ct)) return new Response("Not a PDF", { status: 415, headers: cors });
       return new Response(up.body, { status: 200, headers: { ...cors, "Content-Type": "application/pdf" } });
     }

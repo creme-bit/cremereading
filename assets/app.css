@@ -1038,3 +1038,12 @@ math[display=block]{display:block;margin:.8em 0;overflow-x:auto}
 .arxiv-html .ltx_note_outer{font-size:.82em;color:var(--ink-2)}
 .arxiv-html .ltx_note_mark{color:var(--accent)}
 .arxiv-html a{color:var(--up)}
+
+/* ================= 全文获取失败时的兜底 ================= */
+.online-box.fallback b{display:block;margin-bottom:4px}
+.fb-steps{margin:8px 0 12px 1.2em;padding:0;font-family:var(--font-ui);font-size:13px;line-height:1.8;color:var(--ink-2)}
+.dropzone{display:flex;align-items:center;justify-content:center;gap:8px;min-height:84px;border:1.5px dashed var(--line-strong);border-radius:var(--r-card);color:var(--muted);font-family:var(--font-ui);font-size:13px;cursor:pointer;transition:background .15s,border-color .15s}
+.dropzone:hover,.dropzone.over{border-color:var(--accent);background:var(--surface);color:var(--accent)}
+.dropzone svg{width:18px;height:18px}
+.fb-frame{margin-top:12px;font-family:var(--font-ui);font-size:13px;color:var(--muted)}
+.fb-frame summary{cursor:pointer;padding:4px 0}

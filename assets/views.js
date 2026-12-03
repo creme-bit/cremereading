@@ -327,8 +327,8 @@ async function viewRead(id){
       <article class="page" id="page">
         <h1 class="p-title">${esc(p.title)}</h1>
         <div class="p-auth">${esc(p.authors)}<br><span class="mono">${venueYear(p)}</span></div>
-        ${body?body.html:`<p class="abs"><b>摘要。</b>${esc(p.sum)}</p><div id="pdfslot">${pdfUrl(p)?`<div class="online-box"><b>这篇论文有开放获取全文</b><p class="hint">可以不下载，直接在这里阅读，划词翻译、高亮和提问照常可用。</p>
-          ${p.arxiv?`<div class="field-row"><button class="btn primary" id="readarxiv">${icon("book")}阅读 arXiv 官方网页版</button><span class="hint">结构和公式最准确，需要代理</span></div>`:""}<div class="field-row"><button class="btn ${p.arxiv?"":"primary"}" id="readonline">${icon("book")}在线阅读 PDF</button><label class="wz-check small"><input type="checkbox" id="savecopy"> 同时保存到本地</label><a class="linkbtn" href="${esc(pdfUrl(p))}" target="_blank" rel="noopener">在新标签页打开原文</a></div><p class="hint" id="onlinemsg"></p></div>`
+        ${body?body.html:`<p class="abs"><b>摘要。</b>${esc(p.sum)}</p><div id="pdfslot">${pdfUrl(p)||p.doi?`<div class="online-box"><b>${pdfUrl(p)?"这篇论文有开放获取全文":"在线查找全文"}</b><p class="hint">${pdfUrl(p)?"可以不下载，直接在这里阅读，划词翻译、高亮和提问照常可用。":"会依次查找 OpenAlex、Unpaywall、Semantic Scholar 等来源里的免费版本（预印本、作者主页、机构仓储）。"}</p>
+          ${p.arxiv?`<div class="field-row"><button class="btn primary" id="readarxiv">${icon("book")}阅读 arXiv 官方网页版</button><span class="hint">结构和公式最准确，需要代理</span></div>`:""}<div class="field-row"><button class="btn ${p.arxiv?"":"primary"}" id="readonline">${icon("book")}在线阅读 PDF</button><label class="wz-check small"><input type="checkbox" id="savecopy"> 同时保存到本地</label><a class="linkbtn" href="${esc(pdfUrl(p)||absUrl(p))}" target="_blank" rel="noopener">在新标签页打开原文</a></div><p class="hint" id="onlinemsg"></p></div>`
         :`<p class="note-pdf">这篇论文没有找到开放获取全文。点上方“导入 PDF”选择你已有的文件，就能在这里阅读、划词翻译和批注；也可以用右侧“其他来源”去知网、Google 学术等处查找。</p>`}</div>`}
       </article>
     </div>
@@ -378,12 +378,25 @@ async function viewRead(id){
       $("#grantread").onclick=async()=>{if(await fsx.ok(true)){const b2=await getPdf(id);b2?renderPdf(b2,id):toast("文件夹里没有找到这篇的 PDF");}};}}
 }
 async function readOnline(id){
-  const p=P[id],url=pdfUrl(p),msg=$("#onlinemsg"),btn=$("#readonline"),save=$("#savecopy")?.checked;
+  const p=P[id],msg=$("#onlinemsg"),btn=$("#readonline"),save=$("#savecopy")?.checked;
   btn.disabled=true;btn.textContent="正在获取全文…";
-  const got=await fetchPdf(url);if(curPaper!==id)return;
-  if(got){if(save){const w=await storePdf(id,got.blob);SHELF[id].dl=true;saveShelf();toast(w==="folder"?"已保存到本地文件夹":"已保存在浏览器中");}
+  const got=await fetchPaperPdf(p,t=>{if(msg)msg.textContent=t;});if(curPaper!==id)return;
+  if(!got.fail){if(save){const w=await storePdf(id,got.blob);SHELF[id].dl=true;saveShelf();toast(w==="folder"?"已保存到本地文件夹":"已保存在浏览器中");}
     renderPdf(got.blob,id);return;}
-  $("#pdfslot").innerHTML=`<p class="note-pdf">原文网站不允许网页直接读取，下面用浏览器自带的阅读器显示：可以正常阅读，但划词翻译、高亮和 AI 读取全文不可用。部署代理（设置页）后可以完整使用。<a href="${esc(url)}" target="_blank" rel="noopener">在新标签页打开</a></p><iframe class="pdfframe" src="${esc(url)}" title="${esc(p.title)} 全文"></iframe>`;
+  showPdfFallback(id,got);
+}
+function showPdfFallback(id,got){
+  const p=P[id],url=got.open;
+  $("#pdfslot").innerHTML=`<div class="online-box fallback"><b>${got.tried?`试了 ${got.tried} 个来源，都没能直接取到 PDF`:"没有找到免费的全文"}</b>
+    <p class="hint">${got.tried?"常见原因：出版社有防爬虫验证，或全文需要登录、机构订阅。":"这篇可能还没有开放获取版本，需要通过学校图书馆或出版社获取。"}${SET.proxy?"":"部署代理后能多试出版社页面，成功率会高不少。"}</p>
+    <ol class="fb-steps"><li>${url?`<a href="${esc(url)}" target="_blank" rel="noopener">打开原文页面</a>，`:""}在浏览器里下载 PDF（学校网络或机构登录通常可以）</li><li>把下载好的 PDF 拖到下面，或点击选择；它会挂到这篇论文上，不会变成新条目</li></ol>
+    <label class="dropzone" id="fbdrop"><input type="file" accept="application/pdf,.pdf" id="fbfile" hidden>${icon("down")}<span>拖入 PDF，或点击选择文件</span></label></div>
+    ${url&&/\.pdf($|\?)/i.test(url)?`<details class="fb-frame"><summary>试试用浏览器自带阅读器打开（不能划词）</summary><iframe class="pdfframe" data-src="${esc(url)}" title="${esc(p.title)} 全文"></iframe></details>`:""}`;
+  const fr=$(".fb-frame");if(fr)fr.ontoggle=()=>{const f=fr.querySelector("iframe");if(fr.open&&!f.src)f.src=f.dataset.src;};
+  const attach=async f=>{try{await importLocalPdf(f,id);toast("PDF 已挂到这篇论文");viewRead(id);}catch(err){toast(err.message)}};
+  $("#fbfile").onchange=e=>attach(e.target.files[0]);
+  const dz=$("#fbdrop");dz.ondragover=e=>{e.preventDefault();dz.classList.add("over");};dz.ondragleave=()=>dz.classList.remove("over");
+  dz.ondrop=e=>{e.preventDefault();e.stopPropagation();dz.classList.remove("over");attach(e.dataTransfer.files[0]);};
 }
 /* ---------- PDF：原版 / 网页版 ---------- */
 let curBlob=null;
@@ -608,9 +621,10 @@ document.addEventListener("mousedown",e=>{if($("#tpop").classList.contains("on")
 function toastLink(msg,url,label){const t=$("#toast");t.innerHTML=`${esc(msg)} <a class="linkbtn" href="${esc(url)}" target="_blank" rel="noopener">${esc(label)}</a>`;t.classList.add("on");clearTimeout(toastT);toastT=setTimeout(()=>t.classList.remove("on"),7000);}
 document.addEventListener("click",async e=>{
   const b=e.target.closest("[data-dl]");if(!b)return;e.preventDefault();e.stopPropagation();
-  const id=b.dataset.dl,p=P[id],url=pdfUrl(p);if(!p||!url)return;const old=b.innerHTML;b.disabled=true;b.textContent="下载中…";
-  const got=await fetchPdf(url);
-  if(!got){b.disabled=false;b.innerHTML=old;toastLink("原网站不允许网页直接获取这份 PDF。请在原文页面下载，再用“导入 PDF”放进 creading。",url,"打开原文");return;}
+  const id=b.dataset.dl,p=P[id];if(!p)return;const old=b.innerHTML;b.disabled=true;b.textContent="下载中…";
+  const got=await fetchPaperPdf(p);
+  if(got.fail){b.disabled=false;b.innerHTML=old;if(curPaper===id&&$("#pdfslot")&&location.hash.startsWith("#/read/"))showPdfFallback(id,got);
+    else if(got.open)toastLink("没能直接取到 PDF。请在原文页面下载，再拖进这篇论文的阅读页。",got.open,"打开原文");else toast("没有找到免费的全文");return;}
   addToShelf(id,"todo");const where=await storePdf(id,got.blob);SHELF[id].dl=true;saveShelf();
   if(where!=="folder")download(fsx.fileName(id),got.blob);
   toast(where==="folder"?`已保存到本地文件夹“${fsx.name}/creading”，可以直接在 creading 里阅读`:"已下载到电脑，并放进了 creading，可以直接阅读");

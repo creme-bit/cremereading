@@ -513,11 +513,38 @@ fsx.init();
 async function askPersist(){try{if(navigator.storage?.persist&&!(await navigator.storage.persisted()))await navigator.storage.persist();}catch(e){}}
 
 /* ================= 在线阅读：不下载也能看 ================= */
-async function fetchPdf(url){
+async function fetchPdf(url,landing){
   const isPdf=r=>r.ok&&/pdf|octet-stream/i.test(r.headers.get("content-type")||"");
-  try{const r=await fetch(url,{mode:"cors"});if(isPdf(r))return {blob:await r.blob(),via:"direct"};}catch(e){}
-  if(SET.proxy){try{const r=await fetch(SET.proxy.replace(/\/$/,"")+"/pdf?url="+encodeURIComponent(url));if(isPdf(r))return {blob:await r.blob(),via:"proxy"};}catch(e){}}
+  if(!landing){try{const r=await fetch(url,{mode:"cors"});if(isPdf(r)){const b=await r.blob();if(await looksPdf(b))return {blob:b,via:"direct",url};}}catch(e){}}
+  if(SET.proxy){try{const r=await fetch(SET.proxy.replace(/\/$/,"")+"/pdf?url="+encodeURIComponent(url));if(isPdf(r)){const b=await r.blob();if(await looksPdf(b))return {blob:b,via:"proxy",url};}}catch(e){}}
   return null;
+}
+async function looksPdf(b){try{return b.size>1000&&(await b.slice(0,1024).text()).includes("%PDF");}catch(e){return false;}}
+/* 汇总各开放获取来源的全文地址：OpenAlex 全部版本、Unpaywall、Semantic Scholar、arXiv */
+async function findPdfUrls(p){
+  const pdfs=[],pages=[];const add=(arr,u)=>{u=safeUrl(u);if(u&&!pdfs.includes(u)&&!pages.includes(u))arr.push(u);};
+  add(pdfs,p.pdf);if(p.arxiv)add(pdfs,`https://arxiv.org/pdf/${p.arxiv}`);
+  const J=pr=>pr.then(r=>r.ok?r.json():null).catch(()=>null);const jobs=[];
+  if(p.doi){
+    const doi=encodeURIComponent(p.doi);
+    jobs.push(J(fetch(`https://api.unpaywall.org/v2/${doi}?email=${encodeURIComponent(SET.oaMail||"creading@users.noreply.github.com")}`)).then(j=>{if(!j)return;[j.best_oa_location,...(j.oa_locations||[])].filter(Boolean).forEach(l=>{add(pdfs,l.url_for_pdf);add(pages,l.url_for_landing_page||l.url);});}));
+    jobs.push(J(fetch(`https://api.semanticscholar.org/graph/v1/paper/DOI:${doi}?fields=openAccessPdf,externalIds`)).then(j=>{if(!j)return;add(pdfs,j.openAccessPdf?.url);if(j.externalIds?.ArXiv)add(pdfs,`https://arxiv.org/pdf/${j.externalIds.ArXiv}`);if(j.externalIds?.PubMedCentral)add(pdfs,`https://europepmc.org/articles/PMC${String(j.externalIds.PubMedCentral).replace(/^PMC/,"")}?pdf=render`);}));
+  }
+  if(p.oa||p.doi)jobs.push(oa(p.oa?`works/${p.id}`:`works/doi:${p.doi}`,{select:"locations"}).then(j=>(j.locations||[]).forEach(l=>{add(pdfs,l.pdf_url);if(l.is_oa)add(pages,l.landing_page_url);})).catch(()=>{}));
+  await Promise.all(jobs);
+  return {pdfs,pages};
+}
+/* 依次尝试所有来源；页面地址只经代理（代理会在出版社页面里找 PDF 链接） */
+async function fetchPaperPdf(p,onStep){
+  onStep&&onStep("查找开放获取全文…");
+  const {pdfs,pages}=await findPdfUrls(p);
+  const list=[...pdfs.map(u=>[u,false]),...(SET.proxy?pages.map(u=>[u,true]):[])];
+  for(let i=0;i<list.length;i++){
+    onStep&&onStep(`尝试来源 ${i+1}/${list.length}：${new URL(list[i][0]).hostname}`);
+    const got=await fetchPdf(list[i][0],list[i][1]);
+    if(got){if(!p.pdf||p.pdf!==got.url){p.pdf=got.url;if(IMPORTED.some(x=>x.id===p.id))store.set("imported",IMPORTED);}return got;}
+  }
+  return {fail:true,tried:list.length,open:pdfs[0]||pages[0]||absUrl(p)};
 }
 
 /* ================= v5 迁移：移除示例库，保留用户自己的内容 ================= */

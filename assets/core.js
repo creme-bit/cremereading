@@ -372,7 +372,7 @@ const PRESETS={
 function aiBase(){return SET.proxy?SET.proxy.replace(/\/$/,"")+"/ai":SET.aiBase.replace(/\/$/,"");}
 /* AI 请求路线：浏览器里填了 Key → 先直连你选的服务（DeepSeek 等支持网页直连），连不上再经代理并带上这个 Key；
    没填 Key → 经代理，由 Worker 里的 AI_KEY 提供 */
-const APP_VER="0.7.4";
+const APP_VER="0.7.5";
 let AI_LAST_ROUTE="";
 /* 复制 Key 时常带进空格、换行、零宽字符、中文引号或“Bearer ”前缀 */
 const cleanKey=k=>String(k||"").replace(/^\s*bearer\s+/i,"").replace(/[^\x21-\x7e]/g,"").replace(/^["'“”]+|["'“”]+$/g,"");

@@ -1047,3 +1047,20 @@ math[display=block]{display:block;margin:.8em 0;overflow-x:auto}
 .dropzone svg{width:18px;height:18px}
 .fb-frame{margin-top:12px;font-family:var(--font-ui);font-size:13px;color:var(--muted)}
 .fb-frame summary{cursor:pointer;padding:4px 0}
+
+/* ================= 悬浮栏：拖动与固定 ================= */
+.st-grip{display:flex;align-items:center;padding:0 2px;color:var(--tool-ink);opacity:.55;cursor:grab;touch-action:none}
+.st-grip:hover{opacity:1}
+.st-grip svg.i{width:14px;height:14px}
+.seltool .st-pin{padding:0 7px;opacity:.65}
+.seltool .st-pin[aria-pressed=true]{opacity:1;background:var(--tool-hover)}
+.seltool.pinned{animation:none}
+.seltool.idle button:not(.st-pin){opacity:.45}
+.dragging,.dragging *{cursor:grabbing!important;user-select:none}
+.seltool.dragging,.tpop.dragging{animation:none;box-shadow:var(--shadow-2),0 0 0 2px var(--accent)}
+.tpop .tp-h{cursor:grab;touch-action:none;user-select:none}
+.tpop .tp-pin svg.i{width:15px;height:15px}
+.tpop .tp-pin[aria-pressed=true]{color:var(--accent);background:var(--surface-2)}
+.tpop.pinned{border-color:var(--accent)}
+#progbox .pgline{display:flex;align-items:center;gap:8px;margin-bottom:4px}
+#progbox .bar{flex:1}

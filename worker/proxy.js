@@ -104,7 +104,9 @@ export default {
     if (url.pathname.startsWith("/ai/")) {
       const base = (env.AI_BASE || "https://api.deepseek.com").replace(/\/$/, "");
       target = new URL(base + url.pathname.slice(3) + url.search);
-      headers.set("Authorization", "Bearer " + env.AI_KEY);
+      // Worker 里存了 AI_KEY 就用它；没存就转发网页带来的 Key
+      if (env.AI_KEY) headers.set("Authorization", "Bearer " + env.AI_KEY);
+      else if (request.headers.get("Authorization")) headers.set("Authorization", request.headers.get("Authorization"));
     } else if (url.pathname.startsWith("/openalex/")) {
       target = new URL("https://api.openalex.org/" + url.pathname.slice(10) + url.search);
       if (env.OPENALEX_KEY) target.searchParams.set("api_key", env.OPENALEX_KEY);

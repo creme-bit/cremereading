@@ -370,11 +370,21 @@ const PRESETS={
   custom:{name:"自定义 OpenAI 兼容接口",base:"",model:""}
 };
 function aiBase(){return SET.proxy?SET.proxy.replace(/\/$/,"")+"/ai":SET.aiBase.replace(/\/$/,"");}
+/* AI 请求路线：浏览器里填了 Key → 先直连你选的服务（DeepSeek 等支持网页直连），连不上再经代理并带上这个 Key；
+   没填 Key → 经代理，由 Worker 里的 AI_KEY 提供 */
+async function aiFetch(path,body,signal){
+  const direct=SET.aiBase.replace(/\/$/,"")+path,proxy=SET.proxy?SET.proxy.replace(/\/$/,"")+"/ai"+path:null;
+  const routes=(SET.aiKey?[direct,proxy]:[proxy]).filter(Boolean);
+  if(!routes.length)throw new Error("还没有连接 AI：请在设置中填写 API Key");
+  const headers={"Content-Type":"application/json"};if(SET.aiKey)headers.Authorization="Bearer "+SET.aiKey;
+  let last;
+  for(const u of routes){try{return await fetch(u,body?{method:"POST",headers,signal,body:JSON.stringify(body)}:{headers,signal});}catch(e){if(e.name==="AbortError")throw e;last=e;}}
+  throw new Error(SET.proxy?"无法连接 AI 接口（直连和代理都失败了），请检查网络和代理地址":"无法连接 AI 接口（可能被浏览器跨域拦截），可在设置中配置代理");
+}
+const aiErr=r=>`AI 接口返回 ${r.status}${r.status===401?"：API Key 无效（如果用了代理，也检查 Worker 里的 AI_KEY）":r.status===402?"：账户余额不足":r.status===404?"：模型名或接口地址不对":""}`;
 async function aiStream(messages,onDelta,signal){
-  const headers={"Content-Type":"application/json"}; if(SET.aiKey&&!SET.proxy) headers.Authorization="Bearer "+SET.aiKey;
-  let r; try{r=await fetch(aiBase()+"/chat/completions",{method:"POST",headers,signal,body:JSON.stringify({model:SET.aiModel,messages,stream:true,temperature:.4})})}
-  catch(e){if(e.name==="AbortError")throw e;throw new Error("无法连接 AI 接口。若是跨域（CORS）被拦截，请按 README 部署 worker/proxy.js 代理并在设置中填写代理地址。")}
-  if(!r.ok){let t="";try{t=(await r.text()).slice(0,240)}catch(e){} throw new Error(`AI 接口返回 ${r.status}${r.status===401?"：API Key 无效":r.status===402?"：账户余额不足":""} ${t}`)}
+  const r=await aiFetch("/chat/completions",{model:SET.aiModel,messages,stream:true,temperature:.4},signal);
+  if(!r.ok){let t="";try{t=(await r.text()).slice(0,240)}catch(e){} throw new Error(aiErr(r)+" "+t)}
   const rd=r.body.getReader(),dec=new TextDecoder();let buf="";
   for(;;){const {done,value}=await rd.read();if(done)break;buf+=dec.decode(value,{stream:true});let i;
     while((i=buf.indexOf("\n"))>=0){const line=buf.slice(0,i).trim();buf=buf.slice(i+1);if(!line.startsWith("data:"))continue;const d=line.slice(5).trim();if(d==="[DONE]")return;
@@ -395,12 +405,10 @@ function md(src){
 /* ================= AI：一次性 JSON 调用、重要性评分、翻译 ================= */
 const aiReady=()=>!!(SET.proxy||SET.aiKey);
 async function aiJSON(messages){
-  const headers={"Content-Type":"application/json"}; if(SET.aiKey&&!SET.proxy) headers.Authorization="Bearer "+SET.aiKey;
   const body={model:SET.aiModel,messages,temperature:.2,response_format:{type:"json_object"}};
-  let r; try{r=await fetch(aiBase()+"/chat/completions",{method:"POST",headers,body:JSON.stringify(body)})}
-  catch(e){throw new Error("无法连接 AI 接口（可能被跨域拦截），可在设置中配置代理")}
-  if(r.status===400){delete body.response_format; r=await fetch(aiBase()+"/chat/completions",{method:"POST",headers,body:JSON.stringify(body)});}
-  if(!r.ok) throw new Error(`AI 接口返回 ${r.status}${r.status===401?"：API Key 无效":r.status===402?"：账户余额不足":""}`);
+  let r=await aiFetch("/chat/completions",body);
+  if(r.status===400){delete body.response_format; r=await aiFetch("/chat/completions",body);}
+  if(!r.ok) throw new Error(aiErr(r));
   const j=await r.json(); const txt=j.choices?.[0]?.message?.content||"";
   const m=txt.match(/\{[\s\S]*\}/); if(!m) throw new Error("AI 没有返回可解析的结果");
   return JSON.parse(m[0]);
@@ -706,9 +714,8 @@ async function pdfToBlocks(doc,onProgress){
 
 /* ================= AI 精排：只整理版面，不改写原文 ================= */
 async function aiOnce(messages,maxTokens=8000){
-  const headers={"Content-Type":"application/json"};if(SET.aiKey&&!SET.proxy)headers.Authorization="Bearer "+SET.aiKey;
-  const r=await fetch(aiBase()+"/chat/completions",{method:"POST",headers,body:JSON.stringify({model:SET.aiModel,messages,temperature:0,max_tokens:maxTokens})});
-  if(!r.ok)throw new Error(`AI 接口返回 ${r.status}${r.status===401?"：API Key 无效":r.status===402?"：账户余额不足":""}`);
+  const r=await aiFetch("/chat/completions",{model:SET.aiModel,messages,temperature:0,max_tokens:maxTokens});
+  if(!r.ok)throw new Error(aiErr(r));
   const j=await r.json();return j.choices?.[0]?.message?.content||"";
 }
 const REFLOW_SYS=`你是学术论文排版整理器。输入是从 PDF 逐行抽取的文字：每页以 <<<PAGE n>>> 开头；行首 [H] 表示字号较大（可能是标题），[S] 表示小字号（脚注、图注、页眉等）。

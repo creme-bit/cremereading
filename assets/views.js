@@ -1303,8 +1303,8 @@ async function viewSettings(){
   $("#t-oa").onclick=async()=>{const m=$("#m-oa");m.textContent="测试中…";m.className="hint";
     try{const j=await oa("works",{search:"market for lemons",per_page:1,select:"id,display_name"});m.textContent="连接正常 ✓ 示例结果："+(j.results?.[0]?.display_name||"无");m.className="hint ok";}catch(e){m.textContent=e.message;m.className="hint err";}};
   $("#t-ai").onclick=async()=>{const m=$("#m-ai");m.textContent="测试中…";m.className="hint";
-    try{const headers=SET.aiKey&&!SET.proxy?{Authorization:"Bearer "+SET.aiKey}:{};const r=await fetch(aiBase()+"/models",{headers});
-      if(!r.ok)throw new Error("接口返回 "+r.status+(r.status===401?"：API Key 无效":""));const j=await r.json();const ms=(j.data||[]).map(x=>x.id);
+    try{const r=await aiFetch("/models");
+      if(!r.ok)throw new Error(aiErr(r));const j=await r.json();const ms=(j.data||[]).map(x=>x.id);
       $("#models").innerHTML=ms.map(x=>`<option value="${esc(x)}">`).join("");
       m.textContent=`连接正常 ✓ 可用模型：${ms.join("、")||"（未返回）"}${ms.length&&!ms.includes(SET.aiModel)?"。当前模型名不在列表中，请改选一个。":""}`;m.className="hint "+(!ms.length||ms.includes(SET.aiModel)?"ok":"err");
     }catch(e){m.textContent=(e.message==="Failed to fetch"?"无法连接（可能被浏览器跨域拦截，可改用代理）":e.message);m.className="hint err";}};

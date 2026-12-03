@@ -372,13 +372,18 @@ const PRESETS={
 function aiBase(){return SET.proxy?SET.proxy.replace(/\/$/,"")+"/ai":SET.aiBase.replace(/\/$/,"");}
 /* AI 请求路线：浏览器里填了 Key → 先直连你选的服务（DeepSeek 等支持网页直连），连不上再经代理并带上这个 Key；
    没填 Key → 经代理，由 Worker 里的 AI_KEY 提供 */
+const APP_VER="0.7.4";
+let AI_LAST_ROUTE="";
+/* 复制 Key 时常带进空格、换行、零宽字符、中文引号或“Bearer ”前缀 */
+const cleanKey=k=>String(k||"").replace(/^\s*bearer\s+/i,"").replace(/[^\x21-\x7e]/g,"").replace(/^["'“”]+|["'“”]+$/g,"");
+const maskKey=k=>{k=cleanKey(k);return k?k.slice(0,3)+"…"+k.slice(-4)+`（${k.length} 位）`:"无";};
 async function aiFetch(path,body,signal){
   const direct=SET.aiBase.replace(/\/$/,"")+path,proxy=SET.proxy?SET.proxy.replace(/\/$/,"")+"/ai"+path:null;
   const routes=(SET.aiKey?[direct,proxy]:[proxy]).filter(Boolean);
   if(!routes.length)throw new Error("还没有连接 AI：请在设置中填写 API Key");
-  const headers={"Content-Type":"application/json"};if(SET.aiKey)headers.Authorization="Bearer "+SET.aiKey;
+  const headers={"Content-Type":"application/json"};if(SET.aiKey)headers.Authorization="Bearer "+cleanKey(SET.aiKey);
   let last;
-  for(const u of routes){try{return await fetch(u,body?{method:"POST",headers,signal,body:JSON.stringify(body)}:{headers,signal});}catch(e){if(e.name==="AbortError")throw e;last=e;}}
+  for(const u of routes){try{AI_LAST_ROUTE=u===direct?"直连 "+new URL(direct).host:"经代理";return await fetch(u,body?{method:"POST",headers,signal,body:JSON.stringify(body)}:{headers,signal});}catch(e){if(e.name==="AbortError")throw e;last=e;}}
   throw new Error(SET.proxy?"无法连接 AI 接口（直连和代理都失败了），请检查网络和代理地址":"无法连接 AI 接口（可能被浏览器跨域拦截），可在设置中配置代理");
 }
 const aiErr=r=>`AI 接口返回 ${r.status}${r.status===401?"：API Key 无效（如果用了代理，也检查 Worker 里的 AI_KEY）":r.status===402?"：账户余额不足":r.status===404?"：模型名或接口地址不对":""}`;

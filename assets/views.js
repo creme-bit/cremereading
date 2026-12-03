@@ -1287,7 +1287,7 @@ async function viewSettings(){
       <p class="hint">27 篇经济学经典与示例笔记，用来体验脉络、关系网等功能。它们是演示数据：引用数为近似值，引用关系为示意。</p>
       <div class="field-row"><button class="btn" id="seedtoggle">${SET.seedOff?"载入示例库":"移除示例库"}</button><span class="hint">移除时不会影响你自己导入的论文和写的笔记。</span></div>
     </section>
-    <section class="set-sec"><h2>数据备份</h2>
+    <section class="set-sec"><h2>数据备份 <span class="small-m mono">creading v${APP_VER}</span></h2>
       <p class="hint">书架、笔记、专题、写作、AI 评分都在这台设备的浏览器里。换设备前请先导出备份（PDF 需单独导出）。</p>
       <div class="field-row"><button class="btn" id="b-exp">${icon("down")}导出备份</button><label class="btn">${icon("up")}导入备份<input type="file" id="b-imp" accept="application/json" hidden></label><button class="btn danger" id="b-clear">清除本地数据</button></div>
       <p class="hint" id="m-data"></p>
@@ -1304,7 +1304,7 @@ async function viewSettings(){
     try{const j=await oa("works",{search:"market for lemons",per_page:1,select:"id,display_name"});m.textContent="连接正常 ✓ 示例结果："+(j.results?.[0]?.display_name||"无");m.className="hint ok";}catch(e){m.textContent=e.message;m.className="hint err";}};
   $("#t-ai").onclick=async()=>{const m=$("#m-ai");m.textContent="测试中…";m.className="hint";
     try{const r=await aiFetch("/models");
-      if(!r.ok)throw new Error(aiErr(r));const j=await r.json();const ms=(j.data||[]).map(x=>x.id);
+      if(!r.ok)throw new Error(aiErr(r)+`。本次${AI_LAST_ROUTE}，使用的 Key：${maskKey(SET.aiKey)}`+(SET.aiKey&&cleanKey(SET.aiKey)!==SET.aiKey?"（已自动去掉 Key 里多余的空格或符号）":""));const j=await r.json();const ms=(j.data||[]).map(x=>x.id);
       $("#models").innerHTML=ms.map(x=>`<option value="${esc(x)}">`).join("");
       m.textContent=`连接正常 ✓ 可用模型：${ms.join("、")||"（未返回）"}${ms.length&&!ms.includes(SET.aiModel)?"。当前模型名不在列表中，请改选一个。":""}`;m.className="hint "+(!ms.length||ms.includes(SET.aiModel)?"ok":"err");
     }catch(e){m.textContent=(e.message==="Failed to fetch"?"无法连接（可能被浏览器跨域拦截，可改用代理）":e.message);m.className="hint err";}};

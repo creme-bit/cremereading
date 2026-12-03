@@ -39,6 +39,7 @@ export default {
       "Access-Control-Allow-Origin": okOrigin ? origin : "null",
       "Access-Control-Allow-Methods": "GET, POST, PUT, OPTIONS",
       "Access-Control-Allow-Headers": "Content-Type, Authorization",
+      "Access-Control-Expose-Headers": "Retry-After, X-RateLimit-Remaining",
       "Access-Control-Max-Age": "86400",
       "Vary": "Origin",
     };

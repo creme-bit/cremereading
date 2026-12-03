@@ -155,17 +155,34 @@ function recommend(n=4){
 
 /* ================= OpenAlex ================= */
 const OA_SELECT="id,doi,display_name,publication_year,cited_by_count,authorships,primary_location,best_oa_location,referenced_works,abstract_inverted_index,topics";
+/* OpenAlex：最多 4 个请求同时进行；429 先按 Retry-After 退避重试，再区分“太频繁”和“额度用完” */
+let OA_RUN=0;const OA_Q=[];
+const oaSlot=()=>new Promise(ok=>{if(OA_RUN<4){OA_RUN++;ok();}else OA_Q.push(ok);});
+const oaFree=()=>{const n=OA_Q.shift();n?n():OA_RUN--;};
 async function oa(path,params={}){
   const base=SET.proxy?SET.proxy.replace(/\/$/,"")+"/openalex/":"https://api.openalex.org/";
   const u=new URL(path,base);
   Object.entries(params).forEach(([k,v])=>u.searchParams.set(k,v));
-  if(SET.oaKey&&!SET.proxy) u.searchParams.set("api_key",SET.oaKey);
+  // 用了代理也带上浏览器里的 Key；Worker 里存了 OPENALEX_KEY 时以 Worker 的为准
+  if(SET.oaKey) u.searchParams.set("api_key",SET.oaKey);
   if(SET.oaMail) u.searchParams.set("mailto",SET.oaMail);
-  let r; try{r=await fetch(u)}catch(e){throw new Error("网络请求失败：请检查网络，或在设置中配置代理")}
-  if(r.status===401||r.status===403) throw new Error("OpenAlex 拒绝了请求：需要有效的 API Key（在设置中填写，免费申请）");
-  if(r.status===429) throw new Error("OpenAlex 今日额度已用完：填写免费 API Key 可提高额度");
-  if(!r.ok) throw new Error("OpenAlex 返回错误 "+r.status);
-  return r.json();
+  await oaSlot();
+  try{
+    for(let tryN=0;;tryN++){
+      let r; try{r=await fetch(u)}catch(e){throw new Error("网络请求失败：请检查网络，或在设置中配置代理")}
+      if(r.status===401||r.status===403) throw new Error("OpenAlex 拒绝了请求：API Key 无效。请在设置中检查 Key"+(SET.proxy?"，以及 Worker 里的 OPENALEX_KEY":""));
+      if(r.status===429){
+        const txt=await r.text().catch(()=>"");const wait=Math.min(8,+(r.headers.get("retry-after")||0)||(tryN+1)*1.5);
+        const daily=/daily|per day|credit|budget|quota|exceed/i.test(txt)&&!/second|too many requests/i.test(txt);
+        if(!daily&&tryN<2){await new Promise(ok=>setTimeout(ok,wait*1000));continue;}
+        const keyed=!!(SET.oaKey||SET.proxy);
+        throw new Error(daily?`OpenAlex 提示额度不足${keyed?"":"：现在没有使用 API Key，填写免费 Key 后额度会多很多"}${txt?"（"+txt.replace(/<[^>]+>/g,"").trim().slice(0,120)+"）":""}`
+          :"OpenAlex 提示请求太频繁（每秒次数限制，不是今日额度），请稍等几秒再试");
+      }
+      if(!r.ok) throw new Error("OpenAlex 返回错误 "+r.status);
+      return r.json();
+    }
+  }finally{oaFree();}
 }
 function abstractOf(w){const inv=w.abstract_inverted_index;if(!inv)return "";
   const arr=[];Object.entries(inv).forEach(([word,pos])=>pos.forEach(i=>arr[i]=word));return arr.join(" ");}

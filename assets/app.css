@@ -1074,3 +1074,12 @@ math[display=block]{display:block;margin:.8em 0;overflow-x:auto}
 .md-tbl th{font-weight:600;border-bottom-color:var(--line-strong)}
 .chat blockquote,.tp-b blockquote,.w-preview blockquote{margin:6px 0;padding-left:10px;border-left:3px solid var(--line-strong);color:var(--ink-2)}
 .tex:not(:has(math)){font-family:var(--font-mono,monospace);font-size:.9em;color:var(--ink-2)}
+
+/* ================= 阅读区缩放 ================= */
+.pdfpage canvas{width:100%;height:100%}
+.fsz{align-items:center}
+.fsz .iconbtn svg.i{width:14px;height:14px}
+.zlab{min-width:46px;height:28px;border:0;background:transparent;color:var(--muted);font-size:12px;cursor:pointer;border-radius:4px}
+.zlab:hover{background:var(--surface-2);color:var(--text)}
+.page.has-pdf{margin-left:auto;margin-right:auto}
+.r-stage{align-items:safe center}

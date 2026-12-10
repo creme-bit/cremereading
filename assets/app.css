@@ -1064,3 +1064,13 @@ math[display=block]{display:block;margin:.8em 0;overflow-x:auto}
 .tpop.pinned{border-color:var(--accent)}
 #progbox .pgline{display:flex;align-items:center;gap:8px;margin-bottom:4px}
 #progbox .bar{flex:1}
+
+/* ================= AI 输出中的公式与表格 ================= */
+.md-eq{overflow-x:auto;margin:8px 0;text-align:center}
+.md-eq math{display:inline-block;font-size:1.08em}
+.md-tbl{overflow-x:auto;margin:8px 0}
+.md-tbl table{border-collapse:collapse;font-size:.92em}
+.md-tbl th,.md-tbl td{border-bottom:1px solid var(--line);padding:4px 8px;text-align:left;vertical-align:top}
+.md-tbl th{font-weight:600;border-bottom-color:var(--line-strong)}
+.chat blockquote,.tp-b blockquote,.w-preview blockquote{margin:6px 0;padding-left:10px;border-left:3px solid var(--line-strong);color:var(--ink-2)}
+.tex:not(:has(math)){font-family:var(--font-mono,monospace);font-size:.9em;color:var(--ink-2)}

@@ -372,7 +372,7 @@ const PRESETS={
 function aiBase(){return SET.proxy?SET.proxy.replace(/\/$/,"")+"/ai":SET.aiBase.replace(/\/$/,"");}
 /* AI 请求路线：浏览器里填了 Key → 先直连你选的服务（DeepSeek 等支持网页直连），连不上再经代理并带上这个 Key；
    没填 Key → 经代理，由 Worker 里的 AI_KEY 提供 */
-const APP_VER="0.7.5";
+const APP_VER="0.7.6";
 let AI_LAST_ROUTE="";
 /* 复制 Key 时常带进空格、换行、零宽字符、中文引号或“Bearer ”前缀 */
 const cleanKey=k=>String(k||"").replace(/^\s*bearer\s+/i,"").replace(/[^\x21-\x7e]/g,"").replace(/^["'“”]+|["'“”]+$/g,"");
@@ -395,18 +395,48 @@ async function aiStream(messages,onDelta,signal){
     while((i=buf.indexOf("\n"))>=0){const line=buf.slice(0,i).trim();buf=buf.slice(i+1);if(!line.startsWith("data:"))continue;const d=line.slice(5).trim();if(d==="[DONE]")return;
       try{const j=JSON.parse(d),c=j.choices?.[0]?.delta||{};if(c.reasoning_content)onDelta(c.reasoning_content,"think");if(c.content)onDelta(c.content,"text")}catch(e){}}}
 }
-function md(src){
-  let s=esc(src);
-  s=s.replace(/```(\w*)\n?([\s\S]*?)```/g,(m,l,c)=>`<pre><code>${c.replace(/\n$/,"")}</code></pre>`);
-  s=s.replace(/`([^`\n]+)`/g,"<code>$1</code>").replace(/\*\*([^*\n]+)\*\*/g,"<b>$1</b>");
-  return s.split(/\n{2,}/).map(b=>{
-    if(b.startsWith("<pre>"))return b;
-    if(/^\s*([-*]|\d+\.)\s/m.test(b)&&b.split("\n").every(l=>/^\s*([-*]|\d+\.)\s/.test(l)||!l.trim())){
-      const ol=/^\s*\d+\./.test(b);return `<${ol?"ol":"ul"}>`+b.split("\n").filter(l=>l.trim()).map(l=>`<li>${l.replace(/^\s*([-*]|\d+\.)\s/,"")}</li>`).join("")+`</${ol?"ol":"ul"}>`;}
-    if(/^#{1,4}\s/.test(b))return `<h4>${b.replace(/^#{1,4}\s/,"")}</h4>`;
-    return `<p>${b.replace(/\n/g,"<br>")}</p>`;}).join("");
+/* ================= Markdown（AI 输出）：公式、表格、标题、列表 ================= */
+// 公式写法：$$…$$、\[…\] 为独立公式；$…$、\(…\) 为行内公式。先抽出公式再处理其余 Markdown，避免 * _ 被误当成格式。
+function texHTML(tex,disp){
+  if(window.katex){try{return window.katex.renderToString(tex,{output:"mathml",displayMode:disp,throwOnError:false,strict:"ignore"});}catch(e){}}
+  else loadKatexSoon();
+  return `<span class="tex${disp?" disp":""}" data-tex="${esc(tex)}">${esc(tex)}</span>`;
 }
-
+let katexP=null;
+function loadKatexSoon(){if(katexP)return;katexP=loadScript("assets/vendor/katex.min.js").then(()=>renderMath(document)).catch(()=>{katexP=null;});}
+function md(src){
+  src=String(src||"").replace(/\r/g,"");
+  const math=[];const keep=(tex,disp)=>{math.push(texHTML(tex.trim(),disp));return `\u0000M${math.length-1}\u0000`;};
+  const code=[];
+  src=src.replace(/```(\w*)\n?([\s\S]*?)```/g,(m,l,cd)=>{code.push(`<pre><code>${esc(cd.replace(/\n$/,""))}</code></pre>`);return `\n\n\u0000C${code.length-1}\u0000\n\n`;});
+  src=src.replace(/`([^`\n]+)`/g,(m,cd)=>{code.push(`<code>${esc(cd)}</code>`);return `\u0000C${code.length-1}\u0000`;});
+  src=src.replace(/\$\$([\s\S]+?)\$\$/g,(m,t)=>"\n\n"+keep(t,true)+"\n\n")
+         .replace(/\\\[([\s\S]+?)\\\]/g,(m,t)=>"\n\n"+keep(t,true)+"\n\n")
+         .replace(/\\\(([\s\S]+?)\\\)/g,(m,t)=>keep(t,false))
+         // 行内 $…$：开头结尾不能是空格，结束后不能紧跟数字（避免 “$5 和 $10” 这类金额）
+         .replace(/(^|[^\\$])\$(?!\s)([^$\n]{1,400}?)(?<!\s)\$(?!\d)/g,(m,pre,t)=>pre+keep(t,false));
+  const inline=t=>esc(t).replace(/\*\*([^*\n]+)\*\*/g,"<b>$1</b>").replace(/(^|[^*\w])\*([^*\n]+)\*(?!\w)/g,"$1<i>$2</i>").replace(/~~([^~\n]+)~~/g,"<s>$1</s>");
+  const cells=l=>l.trim().replace(/^\||\|$/g,"").split("|").map(x=>x.trim());
+  const html=src.split(/\n{2,}/).map(b=>{
+    const t=b.trim();if(!t)return "";
+    if(/^\u0000[CM]\d+\u0000$/.test(t))return t.startsWith("\u0000M")?`<div class="md-eq">${t}</div>`:t;
+    const lines=t.split("\n");
+    if(lines.length>=2&&/\|/.test(lines[0])&&/^\s*\|?\s*:?-{2,}/.test(lines[1])){
+      const head=cells(lines[0]),rows=lines.slice(2).filter(l=>l.includes("|")).map(cells);
+      return `<div class="md-tbl"><table><thead><tr>${head.map(h=>`<th>${inline(h)}</th>`).join("")}</tr></thead><tbody>${rows.map(r=>`<tr>${r.map(x=>`<td>${inline(x)}</td>`).join("")}</tr>`).join("")}</tbody></table></div>`;}
+    let out="",list=null,para=[];
+    const flushP=()=>{if(para.length){out+=`<p>${para.map(inline).join("<br>")}</p>`;para=[];}};
+    const flushL=()=>{if(list){out+=`<${list.t}>${list.items.map(x=>`<li>${inline(x)}</li>`).join("")}</${list.t}>`;list=null;}};
+    for(const l of lines){let m;
+      if(m=l.match(/^\s*(#{1,6})\s+(.*)$/)){flushP();flushL();out+=`<h4 class="md-h${m[1].length}">${inline(m[2])}</h4>`;continue;}
+      if(m=l.match(/^\s*([-*+]|\d+[.)])\s+(.*)$/)){flushP();const tp=/\d/.test(m[1])?"ol":"ul";if(list&&list.t!==tp)flushL();list=list||{t:tp,items:[]};list.items.push(m[2]);continue;}
+      if(list&&/^\s{2,}\S/.test(l)){list.items[list.items.length-1]+=" "+l.trim();continue;}
+      if(m=l.match(/^\s*>\s?(.*)$/)){flushL();flushP();out+=`<blockquote>${inline(m[1])}</blockquote>`;continue;}
+      if(/^\s*(-{3,}|\*{3,})\s*$/.test(l)){flushP();flushL();out+="<hr>";continue;}
+      flushL();para.push(l);}
+    flushP();flushL();return out;}).join("");
+  return html.replace(/\u0000M(\d+)\u0000/g,(m,i)=>math[+i]).replace(/\u0000C(\d+)\u0000/g,(m,i)=>code[+i]);
+}
 /* ================= AI：一次性 JSON 调用、重要性评分、翻译 ================= */
 const aiReady=()=>!!(SET.proxy||SET.aiKey);
 async function aiJSON(messages){

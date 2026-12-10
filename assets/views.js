@@ -282,7 +282,7 @@ function paperContext(id){
   const p=P[id],page=$("#page");let text=page?page.innerText:"";text=text.replace(/\n{3,}/g,"\n\n").slice(0,14000);
   const up=(p.refs||[]).filter(x=>P[x]).map(x=>`《${P[x].title}》(${yr(P[x])})`).slice(0,12).join("；");
   const down=citers(id).map(x=>`《${P[x].title}》(${yr(P[x])})`).slice(0,12).join("；");
-  return `你是一位耐心、严谨的${fieldName()}论文阅读助教。用中文回答；先给一句话结论，再分点解释；遇到模型和公式要说明每个变量的经济含义，必要时给出直觉和现实例子；可以联系相关文献，但不要编造引用或数据，论文中没有的内容要明确说“原文未提及”。${p.mine?"这是读者自己写的文章，回答时可以指出论证漏洞并给出修改建议。":""}
+  return `你是一位耐心、严谨的${fieldName()}论文阅读助教。用中文回答；先给一句话结论，再分点解释；遇到模型和公式要说明每个变量的经济含义，必要时给出直觉和现实例子；数学公式一律用 LaTeX：行内写成 $…$，独立公式写成 $$…$$，不要用代码块包公式，也不要用 Unicode 拼凑上下标；可以联系相关文献，但不要编造引用或数据，论文中没有的内容要明确说“原文未提及”。${p.mine?"这是读者自己写的文章，回答时可以指出论证漏洞并给出修改建议。":""}
 
 【论文】${p.title}
 【作者】${p.authors}

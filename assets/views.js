@@ -183,7 +183,7 @@ function book(id,i){
   const imp=sc?sc.overall/10:pr.score[id];const w=Math.round(70+30*Math.sqrt(imp));
   const keys=topicKeys(),ci=keys.indexOf((p.tags||[])[0]);const col=ci>=0&&ci<6?`var(--c${ci+1})`:"var(--faint)";
   const off=((id.length*7+i*13)%5-2)*4;
-  return `<a class="book st-${s.st}" href="#/read/${esc(id)}" style="--w:${w}%;--sc:${col};--pg:${s.pg};--off:${off}px" title="${esc(p.title)}">
+  return `<a class="book st-${s.st}" href="#/read/${esc(id)}" draggable="true" data-bk="${esc(id)}" style="--w:${w}%;--sc:${col};--pg:${s.pg};--off:${off}px" title="${esc(p.title)}">
     <span class="bk-t">${esc(p.title)}</span>
     <span class="bk-m"><span>${esc((p.authors||"").split(",")[0].split(" ").pop())} · ${yr(p)}</span><span class="bk-st">${STLABEL[s.st]}${s.st==="reading"?` ${s.pg}%`:""}</span>${sc?`<span class="bk-s num" title="AI 评分">${sc.overall.toFixed(1)}</span>`:""}</span>
     <span class="bk-pg"></span><button class="iconbtn bk-x" data-rm="${esc(id)}" title="移出书架" aria-label="把《${esc(shortTitle(p))}》移出书架">${icon("x")}</button></a>`;
@@ -218,11 +218,12 @@ function viewShelf(){
     <nav class="facet" id="colnav" aria-label="专题"><h2 class="section-label">专题</h2>
       <button data-c="all" aria-pressed="${colFilter==="all"}"><span>全部论文</span><span class="num">${all.length}</span></button>
       ${COLS.map(c=>editCol===c.id?`<form class="newcol" data-rename="${c.id}"><input value="${esc(c.name)}" aria-label="重命名专题" autofocus></form>`
-        :`<div class="colitem"><button data-c="${c.id}" aria-pressed="${colFilter===c.id}"><span>${esc(c.name)}</span><span class="num">${cn(c.id)}</span></button><span class="colacts"><button class="iconbtn" data-ren="${c.id}" title="重命名" aria-label="重命名专题 ${esc(c.name)}">${icon("pen")}</button><button class="iconbtn" data-delc="${c.id}" title="删除专题" aria-label="删除专题 ${esc(c.name)}">${icon("x")}</button></span></div>`).join("")}
+        :`<div class="colitem"><button data-c="${c.id}" aria-pressed="${colFilter===c.id}"><span>${esc(c.name)}</span><span class="num">${cn(c.id)}</span></button><span class="colacts"><button class="iconbtn" data-pick="${c.id}" title="从书架挑选文章" aria-label="向专题 ${esc(c.name)} 添加文章">${icon("plus")}</button><button class="iconbtn" data-ren="${c.id}" title="重命名" aria-label="重命名专题 ${esc(c.name)}">${icon("pen")}</button><button class="iconbtn" data-delc="${c.id}" title="删除专题" aria-label="删除专题 ${esc(c.name)}">${icon("x")}</button></span></div>`).join("")}
       <form id="newcol" class="newcol"><label class="sr" for="newcol-in">新建专题</label><input id="newcol-in" placeholder="+ 新建专题"></form>
-      <p class="hint small-m">悬停专题可重命名或删除。删除专题不会删除论文。</p>
+      <p class="hint small-m">把书拖到专题名上即可归入；悬停专题可挑选文章、重命名或删除。删除专题不会删除论文。</p>
     </nav>
-    <div>${!ids.length?`<div class="table-wrap"><div class="empty"><h4>这一栏还是空的</h4><p>点右上角“添加文献”，或在检索结果里导入。</p></div></div>`:
+    <div>${colFilter!=="all"&&COLS.some(c=>c.id===colFilter)?`<div class="colbar"><b>${esc(COLS.find(c=>c.id===colFilter).name)}</b><span class="small-m">${ids.length} 篇</span><span class="grow"></span><button class="btn sm primary" data-pick="${colFilter}">${icon("plus")}从书架挑选文章</button></div>`:""}
+      ${!ids.length?(colFilter!=="all"&&all.length?`<div class="table-wrap"><div class="empty"><h4>这个专题还是空的</h4><p>点上面的“从书架挑选文章”，把书架上已有的论文放进来；也可以把书直接拖到左侧专题名上。</p></div></div>`:`<div class="table-wrap"><div class="empty"><h4>这一栏还是空的</h4><p>点右上角“添加文献”，或在检索结果里导入。</p></div></div>`):
       shelfView==="spine"?`<div class="spine-legend">${topicKeys().slice(0,6).map((t,i)=>`<span><i style="background:var(--c${i+1})"></i>${esc(t)}</span>`).join("")}</div><div class="stacks">${groups.map(g=>`<section class="stack-col"><h3>${esc(g.name)} <span class="num">${g.ids.length} 本</span></h3><div class="pile">${g.ids.slice().sort((a,b)=>(P[b].year||0)-(P[a].year||0)).map(book).join("")}</div><div class="plank"></div></section>`).join("")}</div>`
       :`<div class="table-wrap"><table><thead><tr><th>论文</th><th>年份</th><th>状态</th><th>进度</th><th>专题</th><th class="r">AI 评分</th><th class="r">核心度</th><th class="r">引用</th><th>PDF</th><th><span class="sr">操作</span></th></tr></thead><tbody>
       ${ids.map(id=>{const p=P[id],s=SHELF[id],sc=SCORES[id];return `<tr data-id="${esc(id)}">
@@ -249,6 +250,16 @@ function viewShelf(){
       toastUndo(`已删除专题“${c.name}”`,()=>{COLS.splice(idx,0,c);had.forEach(k=>SHELF[k].cols.push(c.id));store.set("cols",COLS);saveShelf();viewShelf();});return;}
     if(b){colFilter=b.dataset.c;viewShelf();}
   };
+  v.querySelectorAll("[data-pick]").forEach(b=>b.onclick=e=>{e.preventDefault();e.stopPropagation();pickDialog(b.dataset.pick);});
+  // 拖书到专题
+  v.querySelectorAll("[data-bk]").forEach(bk=>bk.ondragstart=e=>{e.dataTransfer.setData("text/x-creading",bk.dataset.bk);e.dataTransfer.effectAllowed="copy";document.body.classList.add("dragbook");});
+  v.addEventListener("dragend",()=>document.body.classList.remove("dragbook"));
+  v.querySelectorAll("#colnav [data-c]").forEach(t=>{if(t.dataset.c==="all")return;
+    t.ondragover=e=>{if(e.dataTransfer.types.includes("text/x-creading")){e.preventDefault();t.classList.add("drop-on");}};
+    t.ondragleave=()=>t.classList.remove("drop-on");
+    t.ondrop=e=>{e.preventDefault();t.classList.remove("drop-on");document.body.classList.remove("dragbook");const id=e.dataTransfer.getData("text/x-creading");if(!SHELF[id])return;
+      const cs=SHELF[id].cols=SHELF[id].cols||[],c=COLS.find(x=>x.id===t.dataset.c);if(cs.includes(c.id)){toast(`已经在“${c.name}”里了`);return;}
+      cs.push(c.id);saveShelf();viewShelf();toastUndo(`已把《${shortTitle(P[id])}》放进“${c.name}”`,()=>{SHELF[id].cols=SHELF[id].cols.filter(x=>x!==c.id);saveShelf();viewShelf();});};});
   const rf=v.querySelector("[data-rename]");if(rf){const done=()=>{const c=COLS.find(x=>x.id===rf.dataset.rename);const val=rf.querySelector("input").value.trim();if(c&&val)c.name=val;store.set("cols",COLS);editCol=null;viewShelf();};
     rf.onsubmit=e=>{e.preventDefault();done();};rf.querySelector("input").onblur=done;rf.querySelector("input").onkeydown=e=>{if(e.key==="Escape"){editCol=null;viewShelf();}};}
   $("#newcol").onsubmit=e=>{e.preventDefault();const val=$("#newcol-in").value.trim();if(!val)return;const c={id:"c"+Date.now().toString(36),name:val};COLS.push(c);store.set("cols",COLS);colFilter=c.id;viewShelf();};
@@ -271,6 +282,26 @@ function viewShelf(){
     $("#cp-no").onclick=closeModal;$("#cp-yes").onclick=()=>{closeModal();clearProgress(ids);};};
   v.querySelectorAll("[data-del]").forEach(b=>b.onclick=e=>{e.stopPropagation();const id=b.dataset.del,keep=SHELF[id];delete SHELF[id];saveShelf();PR=null;viewShelf();toastUndo("已移出书架",()=>{SHELF[id]=keep;saveShelf();viewShelf();});});
   v.querySelectorAll("tbody tr").forEach(tr=>tr.onclick=e=>{if(!e.target.closest("a,button,select"))location.hash="#/read/"+tr.dataset.id;});
+}
+/* 从书架挑选文章放进专题（也可在这里移出） */
+function pickDialog(cid){
+  const c=COLS.find(x=>x.id===cid);if(!c)return;
+  const all=Object.keys(SHELF).filter(id=>P[id]).sort((a,b)=>(P[b].year||0)-(P[a].year||0));
+  if(!all.length){toast("书架上还没有论文，先去检索或添加文献");return;}
+  const sel=new Set(all.filter(id=>(SHELF[id].cols||[]).includes(cid)));const before=new Set(sel);
+  openModal(`<h2 id="mtitle">往“${esc(c.name)}”里放文章</h2>
+    <div class="pick-tools"><input id="pk-q" type="search" placeholder="按标题、作者、年份筛选" aria-label="筛选"><label class="chk"><input type="checkbox" id="pk-free"> 只看未归入专题的</label></div>
+    <ul class="pick-list" id="pk-list">${all.map(id=>{const p=P[id],others=(SHELF[id].cols||[]).filter(x=>x!==cid).map(x=>COLS.find(y=>y.id===x)?.name).filter(Boolean);
+      return `<li data-id="${esc(id)}" data-free="${(SHELF[id].cols||[]).length?0:1}" data-k="${esc((p.title+" "+(p.authors||"")+" "+yr(p)).toLowerCase())}"><label><input type="checkbox" value="${esc(id)}" ${sel.has(id)?"checked":""}><span class="pk-t">${esc(p.title)}<small>${esc((p.authors||"").split(",")[0])} · ${yr(p)}${others.length?` · 已在：${esc(others.join("、"))}`:""}</small></span></label></li>`;}).join("")}</ul>
+    <div class="field-row" style="justify-content:space-between;align-items:center"><span class="small-m" id="pk-n"></span><span><button class="btn" id="pk-no">取消</button> <button class="btn primary" id="pk-ok">保存</button></span></div>`);
+  const cnt=()=>{const add=[...sel].filter(x=>!before.has(x)).length,rm=[...before].filter(x=>!sel.has(x)).length;$("#pk-n").textContent=`已选 ${sel.size} 篇${add?`，新加入 ${add}`:""}${rm?`，移出 ${rm}`:""}`;};cnt();
+  $("#pk-list").onchange=e=>{const b=e.target;if(b.type!=="checkbox")return;b.checked?sel.add(b.value):sel.delete(b.value);cnt();};
+  const filt=()=>{const q=$("#pk-q").value.trim().toLowerCase(),free=$("#pk-free").checked;$("#pk-list").querySelectorAll("li").forEach(li=>li.hidden=!!(q&&!li.dataset.k.includes(q))||free&&li.dataset.free!=="1"&&!sel.has(li.dataset.id));};
+  $("#pk-q").oninput=filt;$("#pk-free").onchange=filt;$("#pk-q").focus();
+  $("#pk-no").onclick=closeModal;
+  $("#pk-ok").onclick=()=>{const snap=JSON.stringify(Object.fromEntries(all.map(id=>[id,SHELF[id].cols||[]])));
+    all.forEach(id=>{const cs=(SHELF[id].cols||[]).filter(x=>x!==cid);if(sel.has(id))cs.push(cid);SHELF[id].cols=cs;});saveShelf();closeModal();colFilter=cid;viewShelf();
+    toastUndo(`“${c.name}”现在有 ${sel.size} 篇`,()=>{const o=JSON.parse(snap);Object.entries(o).forEach(([k,cs])=>{if(SHELF[k])SHELF[k].cols=cs;});saveShelf();viewShelf();});};
 }
 function toastUndo(msg,undo){const t=$("#toast");t.innerHTML=`${esc(msg)} <button class="linkbtn" id="undo">撤销</button>`;t.classList.add("on");clearTimeout(toastT);
   $("#undo").onclick=()=>{undo();t.classList.remove("on")};toastT=setTimeout(()=>t.classList.remove("on"),5000);}
@@ -314,6 +345,7 @@ async function viewRead(id){
       <h4 class="mt">本文信息</h4>
       <div class="meta-s"><div class="mono">${esc(callno(p))}</div>${esc(p.venue||"")}<br>引用 <span class="num">${fmt(p.cites)}</span> · 核心度 #${pagerank().rank[id]}<br>上游 ${(p.refs||[]).filter(x=>P[x]).length} · 下游 ${citers(id).length}</div>
       <h4 class="mt">其他来源</h4>${outLinks(p)}
+      ${COLS.length&&SHELF[id]?`<h4 class="mt">专题</h4><div class="rcols">${COLS.map(c=>`<button class="mchip" data-rcol="${c.id}" aria-pressed="${(SHELF[id].cols||[]).includes(c.id)}">${esc(c.name)}</button>`).join("")}</div>`:""}
       <h4 class="mt">阅读进度</h4><div class="meta-s" id="progbox">${progLine(id)}</div>
       <p class="mt"><button class="linkbtn danger" data-rm="${esc(id)}">移出书架</button></p>
       </div>
@@ -372,6 +404,7 @@ async function viewRead(id){
   const on=v.querySelector(".rtab.on");if(on)on.scrollIntoView({block:"nearest",inline:"nearest"});
   $("#pdf-in").onchange=async e=>{try{await importLocalPdf(e.target.files[0],id);toast("PDF 已导入");viewRead(id);}catch(err){toast(err.message)}};
   bindProg(id);selToolDock();
+  document.querySelectorAll("[data-rcol]").forEach(b=>b.onclick=()=>{const cs=SHELF[id].cols=SHELF[id].cols||[],i=cs.indexOf(b.dataset.rcol);i<0?cs.push(b.dataset.rcol):cs.splice(i,1);saveShelf();b.setAttribute("aria-pressed",i<0);toast(i<0?`已放进“${COLS.find(c=>c.id===b.dataset.rcol).name}”`:"已移出专题");});
   const st=$("#stage");st.onscroll=()=>{trackProgress(id,st);
     let cur=null;st.querySelectorAll(".page h2,.page h3,.page h4,.pdfpage").forEach(h=>{if(h.getBoundingClientRect().top<160)cur=h.id;});
     v.querySelectorAll("[data-sec]").forEach(a=>a.classList.toggle("on",a.dataset.sec===cur));};

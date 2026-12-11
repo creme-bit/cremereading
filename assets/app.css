@@ -1083,3 +1083,24 @@ math[display=block]{display:block;margin:.8em 0;overflow-x:auto}
 .zlab:hover{background:var(--surface-2);color:var(--text)}
 .page.has-pdf{margin-left:auto;margin-right:auto}
 .r-stage{align-items:safe center}
+
+/* ================= 专题：挑选与拖放 ================= */
+.colbar{display:flex;align-items:center;gap:10px;margin:0 0 12px;font-family:var(--font-ui)}
+.colbar .grow{flex:1}
+.pick-tools{display:flex;gap:12px;align-items:center;margin:8px 0}
+.pick-tools input[type=search]{flex:1}
+.pick-tools .chk{font-family:var(--font-ui);font-size:13px;color:var(--muted);white-space:nowrap;display:flex;gap:4px;align-items:center}
+.pick-list{list-style:none;margin:0 0 12px;padding:0;max-height:52vh;overflow:auto;border:1px solid var(--line);border-radius:var(--r-card)}
+.pick-list li+li{border-top:1px solid var(--line)}
+.pick-list label{display:flex;gap:10px;align-items:flex-start;padding:8px 12px;cursor:pointer}
+.pick-list label:hover{background:var(--surface-2)}
+.pick-list input{margin-top:4px}
+.pk-t{font-size:14px;line-height:1.45}
+.pk-t small{display:block;font-family:var(--font-ui);font-size:12px;color:var(--muted)}
+.book[draggable=true]{cursor:grab}
+body.dragbook #colnav [data-c]:not([data-c=all]){outline:1.5px dashed var(--line-strong);outline-offset:-2px}
+#colnav [data-c].drop-on{outline:2px solid var(--accent)!important;background:var(--surface)}
+.rcols{display:flex;flex-wrap:wrap;gap:6px}
+.rcols .mchip{border:1px solid var(--line);height:26px;padding:0 10px;font-size:12px}
+.rcols .mchip[aria-pressed=true]{background:var(--accent);border-color:var(--accent);color:var(--on-accent,#fff)}
+.colacts .iconbtn{width:26px;height:26px;flex:none;padding:0;justify-content:center}

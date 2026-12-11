@@ -714,6 +714,15 @@ function addNote(paper,quote,text,tag="笔记"){
 
 /* ---------- 划词工具条与翻译 ---------- */
 let selRect=null;
+/* 选中的文字：渲染好的公式（MathML）取回它的 LaTeX 原文，不然复制出来是一堆乱码 */
+function selText(sel){
+  try{const frag=sel.getRangeAt(0).cloneContents();
+    if(!frag.querySelector("math,.tex[data-tex]")){const a=sel.anchorNode?.parentElement?.closest?.("math,.tex");if(!a)return sel.toString();}
+    frag.querySelectorAll(".tex[data-tex]").forEach(el=>el.replaceWith(`$${el.dataset.tex}$`));
+    frag.querySelectorAll("math").forEach(m=>{const t=m.querySelector('annotation[encoding="application/x-tex"]')?.textContent||m.getAttribute("alttext");m.replaceWith(t?`$${t.trim()}$`:m.textContent);});
+    const d=document.createElement("div");d.append(frag);return d.textContent||sel.toString();
+  }catch(e){return sel.toString();}
+}
 /* 拖动：按住把手移动，松开后记住位置 */
 function makeDraggable(el,handle,onEnd,only){
   handle.addEventListener("pointerdown",e=>{if(e.button!==0||e.target.closest("button,a,input")||only&&!e.target.closest(only))return;e.preventDefault();
@@ -735,7 +744,7 @@ document.addEventListener("mouseup",e=>setTimeout(()=>{
   const tool=$("#seltool"),sel=getSelection(),page=$("#page");
   const off=()=>{tool.dataset.q="";if(UI.selPin&&page)selToolDock();else tool.classList.remove("on");};
   if(!page||!sel.rangeCount||sel.isCollapsed||!page.contains(sel.anchorNode))return off();
-  const text=sel.toString().replace(/\s+/g," ").trim();if(text.length<2)return off();
+  const text=selText(sel).replace(/\s+/g," ").trim();if(text.length<2)return off();
   const rc=sel.getRangeAt(0).getBoundingClientRect();selRect=rc;tool.dataset.q=text;
   if(UI.selPin)return selToolDock();
   tool.style.left=Math.max(8,Math.min(innerWidth-tool.offsetWidth-8||innerWidth-380,rc.left+rc.width/2-180))+"px";tool.style.top=Math.max(64,rc.top-46)+"px";tool.classList.add("on");tool.classList.remove("idle");

@@ -372,7 +372,7 @@ const PRESETS={
 function aiBase(){return SET.proxy?SET.proxy.replace(/\/$/,"")+"/ai":SET.aiBase.replace(/\/$/,"");}
 /* AI 请求路线：浏览器里填了 Key → 先直连你选的服务（DeepSeek 等支持网页直连），连不上再经代理并带上这个 Key；
    没填 Key → 经代理，由 Worker 里的 AI_KEY 提供 */
-const APP_VER="0.7.8";
+const APP_VER="0.7.9";
 let AI_LAST_ROUTE="";
 /* 复制 Key 时常带进空格、换行、零宽字符、中文引号或“Bearer ”前缀 */
 const cleanKey=k=>String(k||"").replace(/^\s*bearer\s+/i,"").replace(/[^\x21-\x7e]/g,"").replace(/^["'“”]+|["'“”]+$/g,"");
@@ -409,12 +409,21 @@ function md(src){
   const math=[];const keep=(tex,disp)=>{math.push(texHTML(tex.trim(),disp));return `\u0000M${math.length-1}\u0000`;};
   const code=[];
   src=src.replace(/```(\w*)\n?([\s\S]*?)```/g,(m,l,cd)=>{code.push(`<pre><code>${esc(cd.replace(/\n$/,""))}</code></pre>`);return `\n\n\u0000C${code.length-1}\u0000\n\n`;});
-  src=src.replace(/`([^`\n]+)`/g,(m,cd)=>{code.push(`<code>${esc(cd)}</code>`);return `\u0000C${code.length-1}\u0000`;});
-  src=src.replace(/\$\$([\s\S]+?)\$\$/g,(m,t)=>"\n\n"+keep(t,true)+"\n\n")
+  // AI 偶尔把公式包在反引号里：`$x$`、`\frac{a}{b}` 也按公式处理
+  src=src.replace(/`([^`\n]+)`/g,(m,cd)=>{const t=cd.trim();
+    if(/^\$\$?[\s\S]+\$\$?$/.test(t))return t;
+    if(/\\[a-zA-Z]+|[_^]\{/.test(t)&&!/[;=]\s*$|\(\)|=>|function/.test(t))return "$"+t+"$";
+    code.push(`<code>${esc(cd)}</code>`);return `\u0000C${code.length-1}\u0000`;});
+  src=src.replace(/\\begin\{(equation|align|gather|multline|eqnarray|displaymath)(\*?)\}([\s\S]+?)\\end\{\1\2\}/g,(m,env,st,t)=>"\n\n"+keep(/align|eqnarray/.test(env)?"\\begin{aligned}"+t.replace(/\\label\{[^}]*\}/g,"")+"\\end{aligned}":t.replace(/\\label\{[^}]*\}/g,""),true)+"\n\n")
+         .replace(/\$\$([\s\S]+?)\$\$/g,(m,t)=>"\n\n"+keep(t,true)+"\n\n")
          .replace(/\\\[([\s\S]+?)\\\]/g,(m,t)=>"\n\n"+keep(t,true)+"\n\n")
          .replace(/\\\(([\s\S]+?)\\\)/g,(m,t)=>keep(t,false))
          // 行内 $…$：开头结尾不能是空格，结束后不能紧跟数字（避免 “$5 和 $10” 这类金额）
-         .replace(/(^|[^\\$])\$(?!\s)([^$\n]{1,400}?)(?<!\s)\$(?!\d)/g,(m,pre,t)=>pre+keep(t,false));
+         .replace(/(^|[^\\$])\$([^$\n]{1,400}?)\$(?!\d)/g,(m,pre,t)=>{
+           // 首尾有空格时（如 “$ q_H $”），只有内容明显是公式才算，避免把 “$5 和 $10” 当公式
+           if((/^\s|\s$/.test(t))&&!/[\\^_{}=<>]/.test(t))return m;
+           if(/^\s*\d[\d,.]*\s*(万|亿|million|billion|美元|元)?\s*$/i.test(t))return m;
+           return pre+keep(t,false);});
   const inline=t=>esc(t).replace(/\*\*([^*\n]+)\*\*/g,"<b>$1</b>").replace(/(^|[^*\w])\*([^*\n]+)\*(?!\w)/g,"$1<i>$2</i>").replace(/~~([^~\n]+)~~/g,"<s>$1</s>");
   const cells=l=>l.trim().replace(/^\||\|$/g,"").split("|").map(x=>x.trim());
   const html=src.split(/\n{2,}/).map(b=>{
@@ -480,10 +489,11 @@ function bindScore(root,after){
   });
 }
 const isWord=t=>!/[一-鿿]/.test(t)&&t.trim().split(/\s+/).length<=3&&t.length<=40;
+const MATH_RULE="原文中的数学符号和公式一律写成 LaTeX：行内用 $…$，单独成行的公式用 $$…$$；不要放进代码块或反引号。从 PDF 复制来的公式可能字符错乱（如 𝑞𝐻、上下标丢失、符号断开），请按上下文还原成正确的 LaTeX。";
 function translatePrompt(text){
-  if(/[一-鿿]/.test(text)&&!/[a-z]{3}/i.test(text)) return "把下面的中文学术文字翻译成地道的英文学术表达，只输出译文。";
+  if(/[一-鿿]/.test(text)&&!/[a-z]{3}/i.test(text)) return "把下面的中文学术文字翻译成地道的英文学术表达，只输出译文。"+MATH_RULE;
   if(isWord(text)) return `你是${fieldName()}专业英汉词典。对给出的词或短语，严格按以下格式简洁输出：\n**词条** /音标/ 词性\n- 释义：最常用的 1-3 个中文义项\n- ${fieldName()}语境：它在${fieldName()}中的专门含义（若无则写“无特殊含义”）\n- 例句：一句${fieldName()}语境的英文例句（附中文）`;
-  return `把下面的学术文字翻译成准确、通顺的中文。${fieldName()}专业术语第一次出现时用括号保留英文原词。只输出译文，不要解释。`;
+  return `把下面的学术文字翻译成准确、通顺的中文。${fieldName()}专业术语第一次出现时用括号保留英文原词。只输出译文，不要解释。${MATH_RULE}`;
 }
 
 /* ================= 发现：自由探索与 AI 推荐 ================= */
